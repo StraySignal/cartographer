@@ -117,21 +117,24 @@ class Stage:
 
 
 def title_bar(what: str, taken: stamp.Stamp | None, secs: float, width: int, tall: bool) -> Text:
-    """The top strip: a barcode drawn from who took this scan and when, with the same in words.
-    Under the bars when there is a row for it, else instead of them."""
+    """The top strip. Three rows hold a barcode and a dot code with who took this scan and when.
+    With one row there is no space for dots, so it says the same in words."""
     bar = Text(no_wrap=True, style=f"{INK} on {VOLT}")
-    bar.append(" CARTOGRAPHER ", f"bold {VOLT} on {INK}")
-    bar.append(f"  {what}  ", "bold")
-    clock = f"  T+{int(secs):03d}S  {time.strftime('%H:%M:%S')} "
-    room = max(0, width - bar.cell_len - len(clock))
-    code = barcode("|".join(taken.row()) if taken else "", room)
-    bar.append(code if tall or not taken else taken.text(room).ljust(room))
-    bar.append(clock, "bold")
-    if tall:
-        words = taken.text(max(0, width - 16)) if taken else "not yet"
-        bar.append("\n")
-        bar.append(" TAKEN BY     ", f"bold {VOLT} on {INK}")
-        bar.append(f"  {words}")
+    gone, clock = f"T+{int(secs):03d}S", time.strftime("%H:%M:%S")
+    if not tall:
+        bar.append(" CARTOGRAPHER ", f"bold {VOLT} on {INK}")
+        bar.append(f"  {what}  ", "bold")
+        room = max(0, width - bar.cell_len - len(gone) - len(clock) - 5)
+        bar.append((taken.text(room) if taken else "").ljust(room))
+        bar.append(f"  {gone}  {clock} ", "bold")
+        return bar
+    dots = taken.dots() if taken else [""] * 3
+    room = max(0, width - 21 - len(dots[0]))
+    lines = barcode("|".join(taken.row()) if taken else "", room)
+    for i, (words, look) in enumerate(((" CARTOGRAPHER ", f"bold {VOLT} on {INK}"), (f" {what}", "bold"), (f" {gone} {clock}", "bold"))):
+        bar.append("\n" if i else "")
+        bar.append(words, look)
+        bar.append(" " * (18 - len(words)) + lines + "  " + dots[i] + " ")
     return bar
 
 
@@ -712,7 +715,7 @@ class SweepApp(App):
     TITLE = "CARTOGRAPHER"
     CSS = """
     Screen { background: #0a0a0a; color: #eceae0; }
-    #title { height: 2; background: #c8ff00; color: #0a0a0a; }
+    #title { height: 3; background: #c8ff00; color: #0a0a0a; }
     #top { height: 15; margin: 1 1 0 1; }
     #pulse { width: 42; height: 15; }
     #radar { width: 32; height: 15; margin: 0 0 0 1; }
@@ -738,7 +741,7 @@ class SweepApp(App):
     FooterKey .footer-key--key { background: #c8ff00; color: #0a0a0a; }
     Meter { align: center middle; background: #000000 75%; }
     #meter { width: 74; height: 20; background: #0a0a0a; }
-    .small #title { height: 1; }
+    .low #title { height: 1; }
     .small #top { height: 8; margin: 0 1; }
     .small #pulse { height: 8; }
     .small #radar { width: 18; height: 8; }
@@ -794,7 +797,8 @@ class SweepApp(App):
         yield Footer(show_command_palette=False)
 
     def on_resize(self, event) -> None:
-        self.screen.set_class(event.size.height < 39, "small")
+        self.screen.set_class(event.size.height < 40, "small")
+        self.screen.set_class(event.size.height < 28 or event.size.width < 64, "low")
         self.screen.set_class(event.size.width < 118, "narrow")
 
     def on_mount(self) -> None:
@@ -824,7 +828,7 @@ class SweepApp(App):
             radar.active, radar.contacts = self.running, self.contacts
             radar.refresh()
         self.query_one("#title", Static).update(title_bar(
-            "SWEEP", self.stamp, (now if self.running else self.ended) - self.began, self.size.width, not self.screen.has_class("small")))
+            "SWEEP", self.stamp, (now if self.running else self.ended) - self.began, self.size.width, not self.screen.has_class("low")))
 
         cameras = sum(c.level == CAMERA for c in self.contacts.values())
         pulse = self.query_one(Pulse)

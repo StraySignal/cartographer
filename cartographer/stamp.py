@@ -1,4 +1,4 @@
-"""Who took this scan, from where and when: shown under the title and saved with every export."""
+"""Who took this scan, from where and when: shown as a dot code at the top and saved with every export."""
 from __future__ import annotations
 
 import ipaddress
@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import scan, sweep
+from . import code, sweep
 
 COLUMNS = ["Scanned by", "Scanner IP", "Scanner MAC", "Scan started"]
 
@@ -22,6 +22,9 @@ class Stamp:
 
     def row(self) -> list[str]:
         return [self.host, self.ip, self.mac, time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime(self.when))]
+
+    def dots(self) -> list[str]:
+        return code.draw(code.encode(self.host, self.ip, self.mac, self.when))
 
     def text(self, width: int) -> str:
         """As much as fits: everything, then without the MAC, then only who and when."""

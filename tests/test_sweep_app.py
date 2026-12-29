@@ -291,7 +291,7 @@ class Screen(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, "home", return_value=Path(home)):
             async with app.run_test(size=(120, 40)) as pilot:
                 await self.finish(app, pilot)
-                self.assertIn(TAKEN.text(99), str(app.query_one("#title").render()))
+                self.assertIn(TAKEN.dots()[1], str(app.query_one("#title").render()))
                 await pilot.press("e")
                 await pilot.pause()
             rows = list(csv.reader(next(Path(home).glob("*.csv")).read_text().splitlines()))
