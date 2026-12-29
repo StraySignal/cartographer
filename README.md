@@ -26,6 +26,15 @@ What it looks for:
 - Locks, motion and occupancy: smart locks, thermostats, alarm systems, HomeKit sensors, smart home hubs.
 - In radio range: camera-like Wi-Fi network names, hidden networks, and Bluetooth LE devices by their registered company IDs.
 
+### Not on the Wi-Fi, or looking past it
+
+    cartographer --camera-sweep --listen [SECONDS]  # default 90
+    cartographer --camera-sweep --find 12:34:56:78:9a:bc
+
+`--listen` hears the devices on every Wi-Fi network in range, including ones you have not joined, such as a host's private network. It flags camera makers and devices that send a steady stream like a live camera, with signal strength. `--find` is a live signal meter for walking around with one address. Linux only, needs `iw`, sudo and a card with monitor mode, and disconnects your Wi-Fi while it runs. With no connection at all, `--camera-sweep` checks Wi-Fi and Bluetooth in range and then starts listening by itself.
+
+It is receive-only and reads just the unencrypted frame headers (who, to which access point, how loud, how much). It does not read, decrypt or save contents. It will hear the neighbours too. A card only decodes the Wi-Fi generations it supports, so an old one misses some traffic.
+
 It only identifies devices. It never logs in, tries passwords or opens a video stream. Use it on networks you have been given access to.
 
 It can never prove a place is clean. It misses cameras on another network, asleep, wired to a recorder, recording to a memory card or on a cellular link, and Zigbee, Z-Wave and 433 MHz sensors. It warns when the network seems to hide devices from each other. Noise sensors with no recognisable name show up as an unidentified gadget. Search by eye and flashlight too.
