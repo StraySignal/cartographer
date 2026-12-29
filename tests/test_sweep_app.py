@@ -299,6 +299,29 @@ class Screen(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(len(rows), 1)
         self.assertTrue(all(r[-4:] == TAKEN.row() for r in rows[1:]))
 
+    async def test_each_wave_keeps_its_corner_and_has_its_own_brightness(self):
+        p = sweep_app.Pulse()
+        p.running = True
+        green = lambda style: int(style[3:5], 16)
+        for cols in (42, 36):
+            most, left = 0, False
+            for ms in range(150, int(p.GAP * 1000) + 1, 50):
+                dots = []
+                with mock.patch.object(sweep_app.Canvas, "dot", lambda c, x, y, style: dots.append((round(x), style))):
+                    p.draw_pulse(sweep_app.Canvas(cols, 5), 30, cols * 2 - 2, 1.0, ms / 1000, sweep_app.VOLT)
+                waves = {}
+                for x, style in dots:
+                    if style != sweep_app.VOLT:                         # the ruler and the marker never dim
+                        waves.setdefault(style, []).append(x)
+                self.assertTrue(all(min(xs) == 44 for xs in waves.values()))
+                order = sorted(waves, key=lambda s: max(waves[s]))      # nearest front first
+                self.assertEqual([green(s) for s in order], sorted((green(s) for s in order), reverse=True))
+                most = max(most, len(waves))
+                left |= any(max(xs) >= cols * 2 for xs in waves.values())
+            self.assertGreaterEqual(most, 3)
+            self.assertTrue(left)                                       # a front made it out of the box
+            self.assertEqual(waves, {})                                 # over before the next pulse
+
     async def test_missing_parts_are_said_out_loud(self):
         with mock.patch.object(sweep, "airspace", side_effect=RuntimeError("boom")), \
              mock.patch.object(sweep, "bluetooth", lambda: ([], "radio off")):
