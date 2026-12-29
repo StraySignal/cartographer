@@ -181,6 +181,11 @@ class Canvas:
             out.append("\n")
 
 
+def mix(a: str, b: str, part: float) -> str:
+    """A colour part of the way from a to b."""
+    return "#" + "".join(f"{round(int(a[i:i + 2], 16) * (1 - part) + int(b[i:i + 2], 16) * part):02x}" for i in (1, 3, 5))
+
+
 def _face(eyes: str, mouth: str, glance: bool = False) -> tuple:
     """The wolf, one dot per "#". Eyes and mouth are the left half, mirrored."""
     ears = "..#........ ..##....... ..#.#...... ..#..#..... ..#...##### .#......... .#......... "
@@ -202,7 +207,7 @@ ANGRY, SNAP = _face(_CROSS, _CLOSED), _face(_CROSS, _OPEN)
 class Pulse(Static):
     """The panel in the top left corner: boots up, then sends pulses for as long as the sweep runs."""
 
-    SPEED, LONG, APART = 42, 22, 0.17              # triangles: dots a second, length in dots, seconds between
+    SPEED, APART, LAST = 42, 0.17, 1.3             # triangles: dots a second, seconds between, box lengths until gone
     BOOT = 2.1                                     # seconds
     GAP, REST = 2.2, 4.0                           # least and most time between pulses
 
@@ -322,21 +327,21 @@ class Pulse(Static):
         c.line(cx - 6 * math.cos(spin), mid - 6 * math.sin(spin), cx + 6 * math.cos(spin), mid + 6 * math.sin(spin), ink)
         x0 = cx + 9
         origin = x0 + 5
-        # four triangles stretch out of one point, let go of it, and fly on until they are out of the box
-        held = False
-        fade = (HOT, "#d9265b", "#a31d45", "#6b132d") if self.count else (VOLT, "#a4d010", "#76921a", "#4c5c14")
-        for i in reversed(range(4)):
+        # Four triangles share one corner that never moves, and their fronts run along the ruler and out of
+        # the box. Each has a brightness of its own, the same all over, that drops as its front moves on.
+        edge = c.cols * 2 - 1 - origin
+        waves = False
+        for i in range(4):                         # oldest first, so where they share a cell the brighter one shows
             front = (fired - 0.12 - i * self.APART) * self.SPEED
-            if front <= 0:
-                held |= fired < 0.12 + 4 * self.APART
+            if not 0 < front < edge * self.LAST:
                 continue
-            tip, front = origin + max(0, front - self.LONG), origin + front
-            held |= tip == origin
-            if tip < c.cols * 2:
-                c.line(tip, mid, front, 0, fade[i])
-                c.line(tip, mid, front, bottom, fade[i])
-                c.line(front, 0, front, bottom, fade[i])
-        if not held:
+            waves = True
+            style = mix(HOT if self.count else VOLT, INK, front / (edge * self.LAST))
+            for d in range(min(edge, round(front)) + 1):
+                for y in (-mid, mid):
+                    c.dot(origin + d, mid + y * min(1, d / front), style)
+            c.line(origin + front, 0, origin + front, bottom, style)
+        if not waves:
             c.line(origin, 0, origin, bottom, ink)
         c.line(x0, mid, x1, mid, ink)
         for x in (x0, x1):
