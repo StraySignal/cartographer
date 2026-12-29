@@ -9,13 +9,27 @@ declined="$cfg/no-install-prompt"
 
 repo="https://github.com/StraySignal/cartographer.git"
 
+packages=(textual)
+
+# Install the packages, or bring them up to date.
+install_packages() {
+  local py="$d/.venv/bin/python"
+  if command -v uv >/dev/null 2>&1; then
+    uv pip install -q --upgrade --python "$py" "${packages[@]}"
+  else
+    # a virtualenv made by uv has no pip of its own
+    "$py" -m pip --version >/dev/null 2>&1 || "$py" -m ensurepip >/dev/null 2>&1
+    "$py" -m pip install -q --disable-pip-version-check --upgrade "${packages[@]}"
+  fi
+}
+
 setup_venv() {
   echo "$name: first run, creating virtualenv in $d/.venv ..." >&2
   if command -v uv >/dev/null 2>&1; then
-    uv venv -q "$d/.venv" && uv pip install -q --python "$d/.venv/bin/python" textual
+    uv venv -q "$d/.venv"
   else
-    python3 -m venv "$d/.venv" && "$d/.venv/bin/pip" install -q textual
-  fi || {
+    python3 -m venv "$d/.venv"
+  fi && install_packages || {
     echo "$name: venv setup failed. Needs python3-venv (Debian/Ubuntu: sudo apt install python3-venv) or uv." >&2
     exit 1
   }
@@ -79,7 +93,7 @@ update() {
     return 1
   fi
   echo "Checking for updates ..."
-  git -C "$d" fetch -q --prune origin || { say "could not reach the update server. Nothing changed."; return 1; }
+  git -C "$d" fetch -q --prune origin '+refs/heads/*:refs/remotes/origin/*' || { say "could not reach the update server. Nothing changed."; return 1; }
   old="$(git -C "$d" rev-parse HEAD)" || return 1
   branch="$(git -C "$d" symbolic-ref -q --short HEAD)" || { say "not on a branch, so there is nothing to follow. Try: git -C $d switch main"; return 1; }
   up="origin/$branch"
@@ -88,7 +102,7 @@ update() {
     main="$(git -C "$d" ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/\([^[:space:]]*\).*|\1|p')"
     [ -n "$main" ] || { say "could not tell which branch to follow. Nothing changed."; return 1; }
     echo "Branch $branch is gone, moving to $main."
-    git -C "$d" switch -q "$main" || return 1
+    git -C "$d" switch -q "$main" 2>/dev/null || git -C "$d" switch -q --no-track -c "$main" "origin/$main" || return 1
     branch="$main" up="origin/$main"
   fi
   git -C "$d" merge -q --ff-only "$up" >/dev/null 2>&1 || {
@@ -111,7 +125,7 @@ replace_copy() {
   echo "$d is a plain copy, not a git clone, so it cannot be updated in place."
   [ -t 0 ] || { say "run this in a terminal to swap it for a fresh one."; return 1; }
   kept="$d.old-$(date +%Y%m%d-%H%M%S)"
-  printf "Swap it for a fresh one from GitHub? The old one is kept as %s [y/N] " "$kept"
+  printf "Swap it for the main version from GitHub? The old one is kept as %s [y/N] " "$kept"
   read -r ans || return 1
   case "$ans" in [yY]|[yY][eE][sS]) ;; *) echo "Nothing changed."; return 1 ;; esac
   fresh="$(mktemp -d "$d.new-XXXXXX")" || return 1
@@ -132,10 +146,14 @@ finish() {
 finish_update() {
   if [ ! -x "$d/.venv/bin/python" ]; then
     setup_venv
-  elif ! "$d/.venv/bin/python" -c "import textual" 2>/dev/null; then
-    say "the virtualenv is broken, building it again"
-    rm -rf "$d/.venv"
-    setup_venv
+  elif install_packages; then
+    echo "Packages are up to date."
+  elif "$d/.venv/bin/python" -c "import textual" 2>/dev/null; then
+    say "the code is current, but its packages could not be updated. The ones already here still load."
+    return 1
+  else
+    say "the packages could not be installed. To start over: rm -r $d/.venv, then run $name."
+    return 1
   fi
   offer_install
 }

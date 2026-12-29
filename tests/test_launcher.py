@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+ENV = {**os.environ, "PATH": "/usr/local/bin:/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
        **{f"GIT_{who}_{what}": "t@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}}
 
 
@@ -20,6 +20,8 @@ class Update(unittest.TestCase):
     """The launcher against a pretend GitHub in a temporary folder."""
 
     def setUp(self):
+        if shutil.which("uv", path="/usr/local/bin:/usr/bin:/bin"):
+            self.skipTest("uv would install for real")
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
@@ -38,7 +40,7 @@ class Update(unittest.TestCase):
     def fake_venv(self, where):
         python = where / ".venv/bin/python"
         python.parent.mkdir(parents=True)
-        python.write_text("#!/bin/sh\nexit 0\n")
+        python.write_text('#!/bin/sh\necho "$@" >> "$0.log"\n[ "$3" = install ] && [ -e "$0.offline" ] && exit 1\nexit 0\n')
         python.chmod(0o755)
 
     def release(self, words, branch="main"):
@@ -98,6 +100,26 @@ class Update(unittest.TestCase):
         git(self.dev, "push", "-q", "origin", "--delete", "feat/x")
         code, out = self.update()
         self.assertEqual((code, self.news(), git(self.here, "branch", "--show-current")), (0, "merged", "main"), out)
+
+    def test_single_branch_clone(self):
+        git(self.dev, "switch", "-qc", "feat/x")
+        self.release("on a branch", "feat/x")
+        shutil.rmtree(self.here)
+        subprocess.run(["git", "clone", "-q", "--single-branch", "-b", "feat/x", self.server, self.here], env=ENV, check=True)
+        self.fake_venv(self.here)
+        git(self.dev, "push", "-q", "origin", "--delete", "feat/x")
+        code, out = self.update()
+        self.assertEqual((code, self.news(), git(self.here, "branch", "--show-current")), (0, "first", "main"), out)
+
+    def test_packages(self):
+        python = self.here / ".venv/bin/python"
+        self.assertEqual(self.update()[0], 0)
+        self.assertRegex(Path(f"{python}.log").read_text(), r"-m pip install .*--upgrade textual")
+        Path(f"{python}.offline").touch()
+        self.release("second")
+        code, out = self.update()
+        self.assertEqual((code, self.news()), (1, "second"))
+        self.assertIn("packages could not be updated", out)
 
     def test_no_network(self):
         self.server.rename(self.tmp / "away")
