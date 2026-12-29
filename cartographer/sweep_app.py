@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 import zlib
 from collections import deque
@@ -69,6 +70,16 @@ def big(text: str) -> list[str]:
         rows[5] += " " * (w + 1)
     pair = {("#", "#"): "█", ("#", " "): "▀", (" ", "#"): "▄", (" ", " "): " "}
     return ["".join(pair[q] for q in zip(rows[y], rows[y + 1])) for y in (0, 2, 4)]
+
+
+def fit(note: str, width: int, rows: int) -> str:
+    """The whole note if it fits, else what comes before the first comma or full stop, else an ellipsis."""
+    note = clean(note)
+    for text in (note, re.split(r"[,.] ", note)[0]):
+        lines = textwrap.wrap(text, width)
+        if len(lines) <= rows:
+            return "\n".join(lines)
+    return "\n".join(textwrap.wrap(text, width, max_lines=rows, placeholder="…"))
 
 
 def barcode(seed: str, width: int) -> str:
@@ -689,7 +700,7 @@ class SweepApp(App):
     .small #tiles, .small .tile { height: 3; }
     .small #tiles, .small #chips { margin: 0 1; }
     .small #detailbox { height: 3; }
-    .small #banner { max-height: 1; }
+    .small #banner { max-height: 2; }
     """
     BINDINGS = [
         Binding("s", "sweep", "Sweep again"),
@@ -809,12 +820,12 @@ class SweepApp(App):
             tile = self.query_one(f"#tile{i}", Static)
             for c in (RUN, DONE, SKIP):
                 tile.set_class(st.state == c, c)
-            room = max(8, tile.size.width - 2)
+            room = max(8, tile.size.width)
             t = Text(no_wrap=True)
             mark = {WAIT: "○", RUN: SPIN[int(now * 8) % 4], DONE: "■", SKIP: "×"}[st.state]
             t.append(f"0{i + 1}{mark:>{room - 2}}\n")
             t.append(f"{st.title}\n", "bold")
-            t.append(clean(st.note)[:room])
+            t.append(fit(st.note, room, 1 if st.state == RUN else max(1, tile.size.height - 2)))
             if st.state == RUN:
                 n = round(max(0, min(1, st.part)) * room) if st.part is not None else 0
                 t.append("\n" + ("█" * n + "░" * (room - n) if st.part is not None

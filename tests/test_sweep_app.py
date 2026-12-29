@@ -293,6 +293,22 @@ class Screen(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("no sudo", text)
                 self.assertIn(RING, app.contacts)
 
+    async def test_skipped_checks_fit_their_tiles(self):
+        notes = ("off or missing, turn Bluetooth on and run again", "no bluetoothctl, install BlueZ",
+                 "scan failed, this Bluetooth radio may be too old for Bluetooth LE", "failed: " + "x" * 300)
+        for w, h in ((80, 24), (120, 34), (120, 40)):
+            for note in notes:
+                with self.subTest(size=(w, h), note=note[:30]), mock.patch.object(sweep, "bluetooth", lambda: ([], note)):
+                    app = sweep_app.SweepApp(no_listen="skipped over ssh, it would cut the connection")
+                    async with app.run_test(size=(w, h)) as pilot:
+                        await self.finish(app, pilot)
+                        tile = app.query_one("#tile2")
+                        lines = str(tile.render()).split("\n")
+                        self.assertLessEqual(max(map(len, lines)), tile.size.width)
+                        self.assertLessEqual(len(lines), tile.size.height)
+                        shown = " ".join(lines[2:])
+                        self.assertTrue(note.startswith(shown) or shown.endswith("…"), shown)
+
 
 if __name__ == "__main__":
     unittest.main()
