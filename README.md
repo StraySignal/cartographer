@@ -12,4 +12,35 @@ The network box in the UI takes the same thing: comma or space separated CIDRs o
 Keys: s scan, x stop, / filter, e export CSV to ~, p toggle port probe, click a header to sort, q quit.
 Install: run `./cartographer.sh` once. It builds `.venv` itself (uv if present, else python3 -m venv; Debian needs `python3-venv`) and, on an interactive run, asks whether to install a `cartographer` command system-wide (symlink in /usr/local/bin via sudo, or ~/.local/bin without sudo). Answer `never` to stop the prompt. `./cartographer.sh --install` / `--uninstall` do it by hand.
 
-Requires python3, `ip`, `ping`. Vendors need /usr/share/ieee-data/oui.txt (package ieee-data). Optional: avahi-resolve for mDNS names.
+## Camera and sensor sweep
+
+    cartographer --camera-sweep               # or --security-sweep, same thing
+    cartographer --camera-sweep --csv out.csv # also save the device list
+
+For checking a rental or hotel room. Prints a report instead of opening the TUI, takes about a minute, and needs only python3 (no venv, no root, no internet). By default it sweeps only the Wi-Fi you are on, never a VPN. Every verdict comes with its reasons.
+
+What it looks for:
+
+- Cameras: makers (Ring, Blink, Arlo, Wyze, Nest, Hikvision, Dahua, Reolink and others), RTSP video, ONVIF, HomeKit, UPnP, the PPPP protocol of cheap Wi-Fi cameras, recorder ports and recording software.
+- Sound: Minut, NoiseAware, Roomonitor, Alertify, Party Squasher, plus speakers with microphones (Echo, Nest, HomePod).
+- Locks, motion and occupancy: smart locks, thermostats, alarm systems, HomeKit sensors, smart home hubs.
+- In radio range: camera-like Wi-Fi network names, hidden networks, and Bluetooth LE devices by their registered company IDs.
+
+It only identifies devices. It never logs in, tries passwords or opens a video stream. Use it on networks you have been given access to.
+
+It can never prove a place is clean. It misses cameras on another network, asleep, wired to a recorder, recording to a memory card or on a cellular link, and Zigbee, Z-Wave and 433 MHz sensors. It warns when the network seems to hide devices from each other. Noise sensors with no recognisable name show up as an unidentified gadget. Search by eye and flashlight too.
+
+| | Network sweep | Wi-Fi in range | Bluetooth |
+|---|---|---|---|
+| Linux | yes | yes, with NetworkManager | yes, with BlueZ, Bluetooth on and a 4.0 or newer radio |
+| macOS | yes | partial, macOS hides names from Terminal | no |
+
+The macOS side has been tested only against sample command output so far.
+
+Some of the setup-hotspot name patterns were informed by [RoomSweep](https://github.com/Zeshan495/roomsweep).
+
+Tests: `python3 -m unittest discover`
+
+## Requirements
+
+Requires python3, `ip`, `ping`. The full manufacturer list comes from /usr/share/ieee-data/oui.txt (Debian/Ubuntu package ieee-data) or /usr/share/hwdata/oui.txt (Arch, Fedora); without it only a built-in list of camera, gadget and phone makers is used. Optional: avahi-resolve for mDNS names.

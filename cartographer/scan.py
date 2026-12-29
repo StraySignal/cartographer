@@ -13,9 +13,11 @@ import shutil
 import socket
 import struct
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import AsyncIterator
 
-OUI_FILE = "/usr/share/ieee-data/oui.txt"
+OUI_FILES = ("/usr/share/ieee-data/oui.txt", "/usr/share/hwdata/oui.txt")  # Debian, Arch/Fedora
+OUI_BUNDLED = Path(__file__).with_name("camera_ouis.txt")  # camera and gadget makers, always available
 PORTS = {21: "ftp", 22: "ssh", 23: "telnet", 53: "dns", 80: "http", 135: "rpc", 139: "netbios",
          161: "snmp", 443: "https", 445: "smb", 3389: "rdp", 5060: "sip", 8080: "http-alt"}
 MAX_HOSTS = 4096
@@ -37,14 +39,16 @@ _oui: dict[str, str] = {}
 
 def vendor_for(mac: str) -> str:
     if not _oui:
-        try:
-            with open(OUI_FILE, errors="replace") as f:
-                for line in f:
-                    m = re.match(r"^\s*([0-9A-F]{2})-([0-9A-F]{2})-([0-9A-F]{2})\s+\(hex\)\s+(.+?)\s*$", line)
-                    if m:
-                        _oui["".join(m.groups()[:3])] = m.group(4)
-        except OSError:
-            _oui["_"] = ""
+        for path in (OUI_BUNDLED, *OUI_FILES):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        m = re.match(r"^\s*([0-9A-F]{2})-([0-9A-F]{2})-([0-9A-F]{2})\s+\(hex\)\s+(.+?)\s*$", line)
+                        if m:
+                            _oui["".join(m.groups()[:3])] = m.group(4)
+            except OSError:
+                pass
+        _oui.setdefault("_", "")
     prefix = mac.replace(":", "").upper()[:6]
     first = int(prefix[:2], 16) if len(prefix) >= 2 else 0
     if first & 0x02:  # locally administered: randomised/virtual MAC
