@@ -322,7 +322,7 @@ class Screen(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(left)                                       # a front made it out of the box
             self.assertEqual(waves, {})                                 # over before the next pulse
 
-    async def test_dim_waves_do_not_light_up_around_the_ruler(self):
+    async def test_dim_waves_light_up_only_where_a_front_crosses_the_ruler(self):
         p = sweep_app.Pulse()
         p.running = True
 
@@ -331,8 +331,14 @@ class Screen(unittest.IsolatedAsyncioTestCase):
             p.draw_pulse(c, 30, 82, 1.0, fired, sweep_app.VOLT)
             return [[b if st == sweep_app.VOLT else 0 for b, st in zip(bits, ink)][28:] for bits, ink in zip(c.bits, c.ink)]
 
+        ruler, most = cells(99), 0
         for ms in range(150, 2200, 25):
-            self.assertEqual(cells(ms / 1000), cells(99))               # past the fresh ones, only the ruler is bright
+            now = cells(ms / 1000)
+            lit = [(y, x) for y, row in enumerate(now) for x, b in enumerate(row) if b != ruler[y][x]]
+            self.assertLessEqual({y for y, _ in lit}, {2})              # only in the ruler's own row
+            self.assertTrue(all(b - a > 1 for (_, a), (_, b) in zip(lit, lit[1:])))   # one cell a front, never a run
+            most = max(most, len(lit))
+        self.assertGreaterEqual(most, 2)
 
     async def test_missing_parts_are_said_out_loud(self):
         with mock.patch.object(sweep, "airspace", side_effect=RuntimeError("boom")), \

@@ -213,7 +213,7 @@ class Pulse(Static):
     """The panel in the top left corner: boots up, then sends pulses for as long as the sweep runs."""
 
     SPEED, APART, LAST = 42, 0.17, 1.3             # triangles: dots a second, seconds between, box lengths until gone
-    FRESH = 10                                     # dots a triangle travels before the ruler covers it
+    FRESH = 10                                     # dots a triangle travels before the ruler covers its sides
     BOOT = 2.1                                     # seconds
     GAP, REST = 2.2, 4.0                           # least and most time between pulses
 
@@ -347,7 +347,8 @@ class Pulse(Static):
             c.line(origin + front, 0, origin + front, bottom, style)
 
         # Oldest first, so where two share a cell the brighter one shows. A cell has one colour, so a dim wave
-        # in the ruler's cells would light up there: it passes behind the ruler, and only a fresh one crosses it.
+        # lights up in the ruler's cells. That suits a front crossing the ruler, but the long flat sides would
+        # turn the corner into a bright blob, so there they pass behind it.
         for f in (f for f in fronts if f >= self.FRESH):
             wave(f)
         if fronts:
@@ -355,6 +356,9 @@ class Pulse(Static):
             c.wipe(x1, x1, mid + 2)                # the foot of the end cap
             for f in (f for f in fronts if f < self.FRESH):
                 wave(f)
+            top = round(mid) // 4 * 4
+            for f in (f for f in fronts if self.FRESH <= f <= edge):
+                c.line(origin + f, top, origin + f, top + 3, ink)
             if self.FRESH <= fronts[-1] < edge:    # the corner they all share
                 for d in (1, 2):
                     for y in (-0.7, 0.7):
