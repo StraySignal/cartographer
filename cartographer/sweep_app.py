@@ -167,8 +167,9 @@ ANGRY, SNAP = _face(_CROSS, _CLOSED), _face(_CROSS, _OPEN)
 class Pulse(Static):
     """The panel in the top left corner: boots up, then sends pulses for as long as the sweep runs."""
 
+    SPEED, LONG, APART = 42, 22, 0.17              # triangles: dots a second, length in dots, seconds between
     BOOT = 2.1                                     # seconds
-    GAP, REST = 1.7, 4.0                           # least and most time between pulses
+    GAP, REST = 2.2, 4.0                           # least and most time between pulses
 
     def __init__(self, **kw):
         super().__init__(**kw)
@@ -285,18 +286,22 @@ class Pulse(Static):
             c.dot(cx + 3.6 * math.cos(i * math.tau / 20), mid + 3.6 * math.sin(i * math.tau / 20), ink)
         c.line(cx - 6 * math.cos(spin), mid - 6 * math.sin(spin), cx + 6 * math.cos(spin), mid + 6 * math.sin(spin), ink)
         x0 = cx + 9
-        origin, reach = x0 + 5, x1 - x0 - 7
-        if 0.12 < fired < 1.6:                     # nested cones from one point, stretching away and fading
-            go = (fired - 0.12) / 1.48
-            fade = (HOT, "#d9265b", "#a31d45", "#6b132d", "#3d0b1a") if self.count else (VOLT, "#a4d010", "#76921a", "#4c5c14", "#2c3510")
-            for i in reversed(range(4)):
-                if go > i * 0.12:
-                    x = origin + reach * (i + 1) * 0.25 * (0.4 + 0.6 * go)
-                    st = fade[min(4, i + int(max(0, go - 0.55) * 7))]
-                    c.line(origin, mid, x, 0, st)
-                    c.line(origin, mid, x, bottom, st)
-                    c.line(x, 0, x, bottom, st)
-        else:
+        origin = x0 + 5
+        # four triangles stretch out of one point, let go of it, and fly on until they are out of the box
+        held = False
+        fade = (HOT, "#d9265b", "#a31d45", "#6b132d") if self.count else (VOLT, "#a4d010", "#76921a", "#4c5c14")
+        for i in reversed(range(4)):
+            front = (fired - 0.12 - i * self.APART) * self.SPEED
+            if front <= 0:
+                held |= fired < 0.12 + 4 * self.APART
+                continue
+            tip, front = origin + max(0, front - self.LONG), origin + front
+            held |= tip == origin
+            if tip < c.cols * 2:
+                c.line(tip, mid, front, 0, fade[i])
+                c.line(tip, mid, front, bottom, fade[i])
+                c.line(front, 0, front, bottom, fade[i])
+        if not held:
             c.line(origin, 0, origin, bottom, ink)
         c.line(x0, mid, x1, mid, ink)
         for x in (x0, x1):
@@ -587,7 +592,7 @@ class SweepApp(App):
         pulse = self.query_one(Pulse)
         verbs = {"NETWORK": "SENDING PULSES", "WI-FI": "SCANNING AIRWAVES", "BLUETOOTH": "CALLING BEACONS", "LISTENING": "LISTENING IN"}
         on = next((st for st in self.stages if st.state == RUN), None)
-        if self.running or pulse.running or not pulse.label:
+        if self.running or pulse.running or not pulse.label or time.monotonic() - pulse.fired < 3:
             pulse.running, pulse.began = self.running, self.began
             pulse.label = verbs.get(on.title, on.title) if on else "STAND BY" if self.running else "SWEEP COMPLETE"
             finished = sum(st.state in (DONE, SKIP) for st in self.stages)

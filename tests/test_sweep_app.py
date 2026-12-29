@@ -194,17 +194,17 @@ class Screen(unittest.IsolatedAsyncioTestCase):
             clock[0] = 101.0                       # too soon after the last one
             p.notice("checking 2", 0)
             self.assertEqual(p.fired, 100.0)
-            clock[0] = 102.0
+            clock[0] = 102.5
             p.notice("checking 2", 0)
-            self.assertEqual(p.fired, 102.0)
-            clock[0] = 104.0                       # nothing new
+            self.assertEqual(p.fired, 102.5)
+            clock[0] = 104.8                       # nothing new
             p.notice("checking 2", 0)
-            self.assertEqual(p.fired, 102.0)
+            self.assertEqual(p.fired, 102.5)
             p.notice("checking 2", 1)              # a camera cuts in at once
-            self.assertEqual(p.fired, 104.0)
+            self.assertEqual(p.fired, 104.8)
             p.running, clock[0] = False, 120.0
             p.notice(None, 1)
-            self.assertEqual(p.fired, 104.0)
+            self.assertEqual(p.fired, 104.8)
 
     async def test_missing_parts_are_said_out_loud(self):
         with mock.patch.object(sweep, "airspace", side_effect=RuntimeError("boom")), \
