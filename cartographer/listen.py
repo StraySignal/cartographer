@@ -321,7 +321,7 @@ def report(log: Log) -> str:
         ap = log.aps.get(s.bssid)
         net = (ap.ssid or "a hidden network") if ap else "an unknown network"
         loud = f"{s.best} dBm" if s.best > -200 else "signal unknown"
-        out.append(clean(f"\n{LEVELS[level]}: {s.mac}  {loud}, channel {s.channel}, on {net}"))
+        out.append("\n" + clean(f"{LEVELS[level]}: {s.mac}  {loud}, channel {s.channel}, on {net}"))
         out += [clean(f"    - {w}") for w in why]
     odd = [(a, w) for a in log.aps.values() if (w := judge_ap(a))]
     if odd:

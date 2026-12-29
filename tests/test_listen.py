@@ -54,7 +54,7 @@ class Survey(unittest.TestCase):
     def test_report(self):
         with mock.patch.object(scan, "vendor_for", return_value="Ring LLC"):
             text = listen.report(self.log(100, 100, 1))
-        self.assertIn("LIKELY CAMERA: " + STA + "  -45 dBm, channel 6, on Host private", text)
+        self.assertIn("\nLIKELY CAMERA: " + STA + "  -45 dBm, channel 6, on Host private", text)
         self.assertIn("Never an all-clear", text)
 
     def test_own_and_access_points_are_not_devices(self):
