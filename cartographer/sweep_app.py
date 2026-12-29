@@ -1,4 +1,4 @@
-"""The sweep screen: every check in one go, with a live radar (cartographer --sweep)."""
+"""The sweep screen: every check in one go, with a live radar (cartographer sweep)."""
 from __future__ import annotations
 
 import argparse
@@ -1171,7 +1171,7 @@ def start_listener() -> tuple[subprocess.Popen | None, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="cartographer --sweep", description="Full camera and sensor sweep with a live screen")
+    ap = argparse.ArgumentParser(prog="cartographer sweep", description="Full camera and sensor sweep with a live screen")
     ap.add_argument("--sweep", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("networks", nargs="*", help="CIDRs or IPs; default: the Wi-Fi network this computer is on")
     ap.add_argument("--seconds", type=int, default=90, help="how long to listen (default 90)")
