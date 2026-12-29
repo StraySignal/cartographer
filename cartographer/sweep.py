@@ -615,10 +615,20 @@ def airspace() -> tuple[list[AP], str]:
         return [], "needs NetworkManager (nmcli)"
     if not any(is_wifi(n) for n in os.listdir("/sys/class/net")):
         return [], "no Wi-Fi card"
-    aps = parse_nmcli(_out("nmcli", "-t", "-f", "SSID,BSSID,SIGNAL,CHAN", "dev", "wifi", "list", "--rescan", "yes", timeout=30))
+    # Without permission (over ssh, say) nmcli does not fail, it just lists the network we are on.
+    allowed = re.search(r"wifi\.scan\s+yes", _out("nmcli", "general", "permissions"))
+    sudo = [] if allowed or os.geteuid() == 0 or not shutil.which("sudo") else ["sudo"] if sys.stdin.isatty() else ["sudo", "-n"]
+    if sudo:
+        say("  scanning for Wi-Fi networks needs sudo here")
+    cmd = [*sudo, "nmcli", "-t", "-f", "SSID,BSSID,SIGNAL,CHAN", "dev", "wifi", "list", "--rescan"]
+    _out(*cmd, "yes", timeout=60)
+    time.sleep(4)  # results keep arriving after the first answer
+    aps = parse_nmcli(_out(*cmd, "yes", timeout=60) or _out(*cmd[len(sudo):], "no"))
     for ap in aps:
         ap.vendor = ap_vendor(ap.bssid)
-    return sorted(aps, key=lambda a: -a.signal), "" if aps else "Wi-Fi is off or the scan failed"
+    note = "" if len(aps) > 1 else "only the current network was listed, so the scan was probably refused" if aps \
+        else "Wi-Fi is off or the scan failed"
+    return sorted(aps, key=lambda a: -a.signal), note
 
 
 # ---- Bluetooth -------------------------------------------------------------------------------

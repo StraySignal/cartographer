@@ -99,6 +99,16 @@ class Parsers(unittest.TestCase):
         self.assertEqual(sweep.judge_beacon(b)[0], SOUND)
         self.assertIsNone(sweep.judge_beacon(sweep.Beacon("x", "Someones AirPods", None, [0x4C])))
 
+    def test_refused_wifi_scan_is_reported(self):
+        def run(rows):
+            with mock.patch.multiple(sweep, MAC_OS=False, is_wifi=lambda n: True, _out=lambda *c, **k: rows), \
+                 mock.patch.object(sweep.shutil, "which", return_value="x"), mock.patch.object(sweep.time, "sleep"):
+                return sweep.airspace()
+        row = "Net:AA\\:BB\\:CC\\:00\\:11\\:2%d:80:6\n"
+        self.assertIn("refused", run(row % 1)[1])
+        self.assertEqual(run(row % 1 + row % 2)[1], "")
+        self.assertIn("off", run("")[1])
+
     def test_bluetooth_never_silently_empty(self):
         def run(scan_text, devices=""):
             answers = {"show": "Powered: yes", "--timeout": scan_text, "devices": devices, "info": "\tName: x\n"}
