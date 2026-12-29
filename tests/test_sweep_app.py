@@ -185,6 +185,38 @@ class Screen(unittest.IsolatedAsyncioTestCase):
                     self.assertLessEqual(max(map(len, lines)), w)
                     self.assertLessEqual(len([x for x in lines if x.strip()]), h)
 
+    def turn(self, loud):
+        """A finished turn in which loud(slice) was heard twice a second."""
+        m, clock = sweep_app.Meter(sweep_app.Contact(STA, "camera", "Thing", STA, "")), [100.0]
+        with mock.patch.object(sweep_app.time, "monotonic", lambda: clock[0]):
+            m.action_turn()
+            for i in range(2 * m.TURN):
+                clock[0] = 100 + m.READY + (i + 0.5) / 2
+                m.feed(6, loud(i // 2))
+                m.picture()
+            clock[0] += 5
+            m.feed(6, -20)                         # after the turn, must not count
+            return m.bearing(), m.picture().plain
+
+    async def test_turning_on_the_spot(self):
+        near = lambda at: lambda i: -80 + max(0, 25 - 4 * min((i - at) % 24, (at - i) % 24))
+        for at, words in ((0, "AHEAD"), (6, "RIGHT"), (12, "BEHIND"), (18, "LEFT"), (9, "BEHIND RIGHT"), (21, "AHEAD LEFT")):
+            (said, angle), shown = self.turn(near(at))
+            self.assertEqual(said, words)
+            self.assertIn("rough guess", shown)
+        self.assertEqual(self.turn(lambda i: -60 + i % 2)[0], ("NOT CLEAR", None))
+        self.assertEqual(self.turn(lambda i: -60 if i < 5 else None)[0], ("TOO QUIET", None))
+
+    async def test_homing_screen_draws_at_every_signal(self):
+        m = sweep_app.Meter(sweep_app.Contact(STA, "camera", "A very long name for a small plate", STA, ""))
+        self.assertIn(STA, m.picture().plain)
+        for s in (None, -100, -95, -80, None, -60, -45, -30, 0, *[None] * 40):
+            m.feed(6, s)
+            rows = m.picture().plain.split("\n")
+            self.assertEqual({len(x) for x in rows}, {m.W})
+            self.assertEqual(len(rows), m.H)
+        self.assertEqual([m.action_turn(), m.action_back(), m.turning][-1], 0.0)
+
     async def test_pulses_follow_the_scan(self):
         p, clock = sweep_app.Pulse(), [100.0]
         with mock.patch.object(sweep_app.time, "monotonic", lambda: clock[0]):

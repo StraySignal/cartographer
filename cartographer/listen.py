@@ -286,6 +286,7 @@ def survey(mon: Monitor, seconds: int, tell=None) -> Log:
 def find(mon: Monitor, mac: str, tell=None) -> None:
     """Live signal meter for one device, to walk around with."""
     say(f"Looking for {mac} ...")
+    step = 0.5 if tell else 1                          # seconds per reading
     while True:
         spot = next((ch for ch in mon.channels if mon.tune(ch)
                      and any(mac in (f.station, f.bssid) for f, _ in mon.frames(0.6))), None)
@@ -297,8 +298,8 @@ def find(mon: Monitor, mac: str, tell=None) -> None:
         say(f"  on channel {spot}. Louder means closer. Ctrl-C stops.")
         mon.tune(spot)
         quiet = 0
-        while quiet < 15:
-            seen = [f.signal for f, _ in mon.frames(1) if f.signal is not None and
+        while quiet * step < 15:
+            seen = [f.signal for f, _ in mon.frames(step) if f.signal is not None and
                     (f.station == mac and f.uplink or f.kind == "beacon" and f.bssid == mac)]
             quiet = 0 if seen else quiet + 1
             if tell:

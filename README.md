@@ -18,7 +18,7 @@ Install: run `./cartographer.sh` once. It builds `.venv` itself (uv if present, 
     cartographer --sweep --seconds 180        # listen for longer
     cartographer --sweep --no-listen          # leave Wi-Fi connected, no sudo
 
-`--sweep` checks the network, the Wi-Fi in range and Bluetooth, then listens to every channel, with a running list of what it found and why. `f` homes in on the selected device by signal strength. Listening asks for your sudo password up front and disconnects your Wi-Fi while it runs, then puts it back. Without a suitable card, or over SSH, that step is skipped and the screen says so.
+`--sweep` checks the network, the Wi-Fi in range and Bluetooth, then listens to every channel, with a running list of what it found and why. `f` homes in on the selected device: a diamond closes in as its signal gets louder, which is a rough distance and not a direction. `t` there gives a rough direction: hold the laptop at your chest and turn right in one slow, even circle, and your body blocks what comes from behind. Walls reflect signal, so treat it as a hint. Listening asks for your sudo password up front and disconnects your Wi-Fi while it runs, then puts it back. Without a suitable card, or over SSH, that step is skipped and the screen says so.
 
 The same checks as plain text:
 

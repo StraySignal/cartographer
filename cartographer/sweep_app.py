@@ -407,65 +407,231 @@ class Radar(Static):
 
 
 class Meter(ModalScreen):
-    """Live signal of one device."""
+    """Homing in on one device. A diamond closes in as the signal gets louder; a full turn on the spot
+    gives a rough direction, because the body holding the laptop blocks what comes from behind."""
 
-    BINDINGS = [Binding("escape,q,f", "close", "Stop homing in")]
+    BINDINGS = [Binding("escape", "back", "Back"), Binding("q,f", "close", "Stop homing in"),
+                Binding("t,space", "turn", "Turn on the spot")]
+    W, H = 74, 20
+    READY, TURN, BINS = 3, 24, 24                  # seconds to get ready, seconds for the circle, slices of it
+    SIDES = ("AHEAD", "AHEAD RIGHT", "RIGHT", "BEHIND RIGHT", "BEHIND", "BEHIND LEFT", "LEFT", "AHEAD LEFT")
+    COOL, WARM = (VOLT, "#93bf0a", "#566f0c", "#2a360c"), (HOT, "#b81f4c", "#701330", "#3d0b1a")
+    FAINT = "#3a3a34"
 
     def __init__(self, contact: Contact):
         super().__init__()
-        self.contact, self.history, self.channel, self.heard = contact, deque(maxlen=56), 0, 0.0
+        self.contact, self.history, self.channel, self.heard = contact, deque(maxlen=64), 0, 0.0
+        self.range, self.turning = 31.0, 0.0       # size of the diamond; when the turn starts, 0 when walking
+        self.slices: list[list[int]] = []
 
     def compose(self) -> ComposeResult:
-        yield Vertical(Static(id="meter"), id="meterbox")
+        yield Static(id="meter")
 
     def on_mount(self) -> None:
-        self.set_interval(0.2, self.draw)
+        self.set_interval(0.1, self.draw)
 
     def feed(self, channel: int, signal: int | None) -> None:
         self.channel = channel
         self.history.append(signal)
         if signal is not None:
             self.heard = time.monotonic()
+            gone = self.heard - 0.25 - self.turning    # the middle of the half second it was heard in
+            if self.turning and 0 <= gone < self.TURN:
+                self.slices[int(gone / self.TURN * self.BINS)].append(signal)
 
-    def draw(self) -> None:
-        now = next((s for s in reversed(self.history) if s is not None), None)
-        t = Text(no_wrap=True)
-        t.append(" HOMING IN ", f"bold {INK} on {VOLT}")
-        t.append(f"  {barcode(self.contact.key, 30)}\n\n", ASH)
-        t.append(f"{clean(self.contact.name)[:56]}\n", "bold " + BONE)
-        t.append(f"{self.contact.address}   {SHORT[self.contact.level]}\n\n", ASH)
-        if now is None:
-            word, color = "SEARCHING", ASH
+    def action_turn(self) -> None:
+        self.turning, self.slices = time.monotonic() + self.READY, [[] for _ in range(self.BINS)]
+
+    def action_back(self) -> None:
+        if self.turning:
+            self.turning = 0.0
         else:
-            level = max(0.0, min(1.0, (now + 95) / 65))
-            word = "RIGHT HERE" if level > .85 else "CLOSE" if level > .6 else "CLOSER" if level > .35 else "FAR"
-            color = ALERT if level > .85 else VOLT if level > .35 else BLUE
-        for row in big(word):
-            t.append(row + "\n", color)
-        t.append("\n")
-        if now is None:
-            t.append(f"{SPIN[int(time.monotonic() * 8) % 4]} going through the channels\n\n\n\n", ASH)
-        else:
-            n = round(level * 56)
-            t.append("█" * n, color)
-            t.append("░" * (56 - n) + "\n", "#33332f")
-            for s in list(self.history)[-56:]:
-                t.append(" " if s is None else "▁▂▃▄▅▆▇█"[max(0, min(7, (s + 95) // 8))], BONE)
-            t.append(f"\n{now} dBm", "bold " + color)
-            old = [s for s in list(self.history)[-9:-3] if s is not None]
-            new = [s for s in list(self.history)[-3:] if s is not None]
-            if old and new:
-                d = sum(new) / len(new) - sum(old) / len(old)
-                t.append("   ▲ warmer" if d > 2 else "   ▼ colder" if d < -2 else "   ─ steady", BONE)
-            quiet = time.monotonic() - self.heard
-            t.append(f"   quiet {quiet:.0f}s, wait for it to talk" if quiet > 3 else f"   channel {self.channel}", ASH)
-            t.append("\n")
-        t.append("\nWalk slowly and turn around: your body blocks signal.\nEsc stops and gives Wi-Fi back.", ASH)
-        self.query_one("#meter", Static).update(t)
+            self.action_close()
 
     def action_close(self) -> None:
         self.app.send(do="stop")
         self.dismiss()
+
+    def smooth(self) -> list[float | None]:
+        """Loudness of each slice of the turn, averaged with its neighbours."""
+        out = []
+        for i in range(self.BINS):
+            near = [s for d in (-1, 0, 1) for s in self.slices[(i + d) % self.BINS]]
+            out.append(sum(near) / len(near) if near else None)
+        return out
+
+    def bearing(self) -> tuple[str, float | None]:
+        """Where it was loudest after a full turn: (words, angle clockwise from the start)."""
+        if sum(bool(b) for b in self.slices) < self.BINS / 2:
+            return "TOO QUIET", None
+        level = [v for v in self.smooth() if v is not None]
+        if max(level) - min(level) < 6:
+            return "NOT CLEAR", None
+        # the middle of everything nearly as loud as the loudest slice
+        x = y = 0.0
+        for i, v in enumerate(self.smooth()):
+            if v is not None and (w := max(0.0, v - max(level) + 6)):
+                an = (i + 0.5) / self.BINS * math.tau
+                x, y = x + w * math.cos(an), y + w * math.sin(an)
+        if math.hypot(x, y) < 1:
+            return "NOT CLEAR", None
+        an = math.atan2(y, x) % math.tau
+        return self.SIDES[round(an / math.tau * 8) % 8], an
+
+    # ---- drawing -------------------------------------------------------------------------
+    def draw(self) -> None:
+        box = self.query_one("#meter", Static)
+        box.update(self.picture() if self.app.size.width >= self.W and self.app.size.height >= self.H else self.plain())
+
+    def reading(self) -> tuple[int | None, float, str]:
+        """(dBm now, 0 to 1, word for it)"""
+        last = sorted([s for s in self.history if s is not None][-3:])
+        if not last:
+            return None, 0.0, "SEARCHING"
+        now = last[len(last) // 2]
+        level = max(0.0, min(1.0, (now + 95) / 65))
+        return now, level, "RIGHT HERE" if level > .85 else "CLOSE" if level > .6 else "CLOSER" if level > .35 else "FAR"
+
+    def note(self) -> str:
+        if not self.heard:
+            return f"{SPIN[int(time.monotonic() * 8) % 4]} trying every channel"
+        if (quiet := time.monotonic() - self.heard) > 3:
+            return f"quiet {quiet:.0f} s, hang on"
+        old = [s for s in list(self.history)[-12:-4] if s is not None]
+        new = [s for s in list(self.history)[-4:] if s is not None]
+        d = sum(new) / len(new) - sum(old) / len(old) if old and new else 0
+        return "▲ warmer" if d > 2 else "▼ colder" if d < -2 else "─ steady"
+
+    def plain(self) -> Text:
+        now, _, word = self.reading()
+        return Text(f"{word}  {now if now is not None else '--'} dBm  {self.note()}", VOLT)
+
+    def picture(self) -> Text:
+        now, level, word = self.reading()
+        t = time.monotonic()
+        pal = self.WARM if level > .85 else self.COOL
+        name, sub, note, keys = clean(self.contact.name)[:20].upper(), f"{now} dBm" if now is not None else "-- dBm", self.note(), "[T] turn   [ESC] stop"
+        tab, heading, found = "RANGE", 0.0, None
+        c = Canvas(32, 16)
+        if self.turning:
+            pal, gone, keys = self.COOL, t - self.turning, "[T] again   [ESC] back"
+            tab = "TURN"
+            if gone < 0:
+                word, sub, note = "GET READY", f"in {math.ceil(-gone)} s", "laptop at your chest"
+            elif gone < self.TURN:
+                heading = gone / self.TURN * math.tau
+                word, sub = "TURN RIGHT SLOWLY", f"{math.ceil(self.TURN - gone)} s left"
+                note, name = "one full circle", f"[ {math.degrees(heading):03.0f}° ]"
+            else:
+                word, found = self.bearing()
+                tab, sub = "LOUDEST" if found is not None else "RESULT", "a rough guess" if found is not None else "try again"
+                note = "from your start" if found is not None else "did not hear enough" if word == "TOO QUIET" else "same all round"
+                heading, pal = found or 0.0, self.WARM if found is not None else self.COOL
+            self.draw_turn(c, pal, max(0.0, min(1.0, gone / self.TURN)), found)
+        else:
+            goal = 31 - 15 * level if now is not None else 17 + t * 12 % 14
+            self.range = goal if now is None else self.range + (goal - self.range) * 0.25
+            self.draw_range(c, pal)
+        self.diamond(c, 8, BONE)
+        self.diamond(c, 3, pal[0])
+        for d in (0, 1.3):                         # the chevron is the way you face
+            self.turned(c, [(-4, -10 + d), (0, -14 + d), (4, -10 + d)], heading, pal[0])
+
+        grid = [[(" ", "")] * self.W for _ in range(self.H)]
+
+        def put(x: int, y: int, text: str, style: str) -> None:
+            for i, ch in enumerate(text):
+                if 0 <= x + i < self.W and 0 <= y < self.H:
+                    grid[y][x + i] = (ch, style)
+
+        for y in range(self.H):
+            put(1, y, "│", BONE)
+            put(self.W - 2, y, "│", BONE)
+        for y in (0, self.H - 1):
+            put(1, y, "─" * (self.W - 2), BONE)
+            put(0, y, " ○ ", f"{INK} on {BONE}")
+            put(self.W - 3, y, " ○ ", f"{INK} on {BONE}")
+        put(self.W // 2 - 1, self.H - 1, "[+]", f"bold {BONE}")
+        put(self.W // 2 - 11, 0, f"{name:^22}", f"bold {INK} on {pal[0]}")
+        for y, (bits, ink) in enumerate(zip(c.bits, c.ink)):
+            for x, (b, st) in enumerate(zip(bits, ink)):
+                if b:
+                    put(4 + x, 2 + y, chr(0x2800 + b), st)
+        x, w = 38, self.W - 41
+        put(x, 2, f"{self.contact.address}  /  CH {self.channel:02d}" if self.channel else self.contact.address, ASH)
+        put(x, 4, f" {tab} ", f"bold {INK} on {pal[0]}")
+        for i, row in enumerate(big(word + " - ")):
+            at = int(t * 9) % len(row)
+            put(x, 5 + i, (row * (w // len(row) + 2))[at:at + w], f"{INK} on {pal[0]}")
+        put(x + w - len(sub) - 2, 8, f" {sub} ", f"bold {INK} on {pal[0]}")
+        put(x, 8, note[:w - len(sub) - 3], BONE)
+        self.draw_history(put, x, 10, pal)
+        put(x, 16, "╱" * w, self.FAINT)
+        put(x, 17, keys, ASH)
+        out = Text(no_wrap=True)
+        for y, row in enumerate(grid):
+            for ch, st in row:
+                out.append(ch, st)
+            if y < self.H - 1:
+                out.append("\n")
+        return out
+
+    def draw_history(self, put, x: int, y: int, pal) -> None:
+        """The last 16 seconds as stacks of blocks, one a second, newest at the right."""
+        past = list(self.history)[-32:]
+        pairs = [past[max(0, i - 2):i] for i in range(len(past), 0, -2)][:16]
+        for i, pair in enumerate(pairs):
+            heard = [s for s in pair if s is not None]
+            tall = max(1, min(5, math.ceil((max(heard) + 95) / 13))) if heard else 0
+            style = pal[0] if i < 3 else pal[1] if i < 8 else pal[2]
+            for k in range(tall):
+                put(x + 30 - 2 * i, y + 4 - k, "■", style)
+            if not tall:
+                put(x + 30 - 2 * i, y + 4, "·", self.FAINT)
+
+    def turned(self, c: Canvas, points, an: float, style: str) -> None:
+        at = [(31 + x * math.cos(an) - y * math.sin(an), 31 + x * math.sin(an) + y * math.cos(an)) for x, y in points]
+        for (x0, y0), (x1, y1) in zip(at, at[1:]):
+            c.line(x0, y0, x1, y1, style)
+
+    def diamond(self, c: Canvas, r: float, style: str, step: float = 1) -> None:
+        corners = [(0, -r), (r, 0), (0, r), (-r, 0), (0, -r)]
+        n = max(1, int(r / step))
+        for (x0, y0), (x1, y1) in zip(corners, corners[1:]):
+            for i in range(n + 1):
+                c.dot(31 + x0 + (x1 - x0) * i / n, 31 + y0 + (y1 - y0) * i / n, style)
+
+    def draw_range(self, c: Canvas, pal) -> None:
+        for r in (17, 24, 31):
+            self.diamond(c, r, self.FAINT, 3)
+        past = [s for s in list(self.history)[:-3] if s is not None][-9::3]
+        for i, s in enumerate(past):               # where it has been
+            self.diamond(c, 31 - 15 * max(0.0, min(1.0, (s + 95) / 65)), pal[3 if i < len(past) - 1 else 2], 2)
+        for d in (-.8, 0, .8):
+            self.diamond(c, self.range + d, pal[0])
+
+    def draw_turn(self, c: Canvas, pal, done: float, found: float | None) -> None:
+        """Loudness all the way round, filling a diamond as the turn goes on."""
+        self.diamond(c, 31, self.FAINT, 3)
+        self.diamond(c, 17, self.FAINT, 3)
+
+        def ray(an: float, r0: float, r1: float, style: str) -> None:
+            x, y = math.sin(an), -math.cos(an)
+            edge = abs(x) + abs(y)
+            c.line(31 + x * r0 / edge, 31 + y * r0 / edge, 31 + x * r1 / edge, 31 + y * r1 / edge, style)
+
+        level = self.smooth()
+        known = [v for v in level if v is not None]
+        for i, v in enumerate(level):
+            if v is None or not self.slices[i]:
+                continue
+            part = (v - min(known)) / max(6.0, max(known) - min(known))
+            for k in range(8):
+                an = (i + k / 8) / self.BINS * math.tau
+                if an <= done * math.tau:
+                    ray(an, 17, 18 + 13 * part, pal[0] if part > .75 else pal[1] if part > .4 else pal[2])
+        if 0 < done < 1:
+            ray(done * math.tau, 17, 31, BONE)
 
 
 class SweepApp(App):
@@ -497,7 +663,7 @@ class SweepApp(App):
     Footer { background: #1b1b1a; }
     FooterKey .footer-key--key { background: #c8ff00; color: #0a0a0a; }
     Meter { align: center middle; background: #000000 75%; }
-    #meterbox { width: 62; height: 20; padding: 1 2; background: #1b1b1a; border-top: thick #c8ff00; }
+    #meter { width: 74; height: 20; background: #0a0a0a; }
     .small #top { height: 8; margin: 0 1; }
     .small #pulse { height: 8; }
     .small #radar { width: 18; height: 8; }
