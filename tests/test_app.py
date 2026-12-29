@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest import mock
 
-from cartographer import kinds, scan, stamp
+from cartographer import code, kinds, scan, stamp
 
 try:
     from cartographer import app as ui
@@ -232,7 +232,7 @@ class Screen(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_strip_says_who_and_when(self):
         self.gate.set()
-        for size, rows, words in (((120, 38), 2, TAKEN.text(99)), ((100, 30), 1, "field-laptop  10.20.30.7"), ((80, 24), 1, "field-laptop")):
+        for size in ((120, 38), (100, 30), (80, 28), (64, 30), (80, 24)):
             app = ui.Cartographer(NET, autoscan=False)
             async with app.run_test(size=size) as pilot:
                 await pilot.pause(0.3)
@@ -240,11 +240,16 @@ class Screen(unittest.IsolatedAsyncioTestCase):
                 await pilot.press("s")
                 await self.settle(pilot, app, ui.DONE)
                 await pilot.pause(0.3)
-                title = self.words(app, "#title")
-                self.assertIn(words, title)
-                self.assertIn(TAKEN.row()[3][:10], title)
-                self.assertEqual(app.query_one("#title").size.height, rows)
-                self.assertTrue(all(len(line) <= size[0] for line in title.split("\n")), title)
+                lines = self.words(app, "#title").split("\n")
+                self.assertTrue(all(len(line) == size[0] for line in lines), lines)
+                self.assertEqual(app.query_one("#title").size.height, len(lines))
+                if size[1] >= 28:
+                    chars = [line[-code.COLS - 1:-1] for line in lines]
+                    dots = [[" ▄▀█".index(c) >> half & 1 for c in line] for line in chars for half in (1, 0)]
+                    got = code.decode(dots)
+                    self.assertEqual((got["host"], got["ip"], got["mac"], got["when"]), ("field-la", TAKEN.ip, TAKEN.mac, TAKEN.when))
+                else:
+                    self.assertIn(TAKEN.text(33), lines[0])
 
     async def test_export(self):
         import csv

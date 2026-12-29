@@ -336,7 +336,7 @@ class Cartographer(App):
     TITLE = "CARTOGRAPHER"
     CSS = """
     Screen { background: #0a0a0a; color: #eceae0; }
-    #title { height: 2; background: #c8ff00; color: #0a0a0a; }
+    #title { height: 3; background: #c8ff00; color: #0a0a0a; }
     #map { height: 16; margin: 1 1 0 1; }
     #bar { height: 1; margin: 1 1 0 1; }
     .tag { width: auto; padding: 0 1; background: #eceae0; color: #0a0a0a; text-style: bold; }
@@ -352,7 +352,7 @@ class Cartographer(App):
     #status { height: 1; margin: 0 1; color: #7d7b74; }
     Footer { background: #1b1b1a; }
     FooterKey .footer-key--key { background: #c8ff00; color: #0a0a0a; }
-    .small #title { height: 1; }
+    .low #title { height: 1; }
     .small #map { height: 9; margin: 0 1; }
     .small #bar, .small DataTable { margin: 0 1; }
     .small #net { width: 24; }
@@ -417,6 +417,7 @@ class Cartographer(App):
     def on_resize(self, event) -> None:
         w, h = event.size
         self.screen.set_class(h < 34 or w < ROOMY, "small")
+        self.screen.set_class(h < 28 or w < 64, "low")
         self.screen.set_class(h < 20 or w < 50, "tiny")
         self._rebuild(w)
 
@@ -438,7 +439,7 @@ class Cartographer(App):
         now = time.monotonic()
         took = 0 if self.state == IDLE else (now if self.state == RUN else self.ended) - self.began
         self.query_one("#title", Static).update(title_bar(
-            "SCAN", self.stamp, took, self.size.width, not self.screen.has_class("small")))
+            "SCAN", self.stamp, took, self.size.width, not self.screen.has_class("low")))
         old = [a for a, at in self.found_at.items() if now - at >= FRESH]
         if self.state == RUN or old:
             self.query_one(Map).refresh()
