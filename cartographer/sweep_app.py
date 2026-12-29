@@ -832,6 +832,15 @@ class SweepApp(App):
         self.query_one("#banner", Static).update(t)
 
     # ---- the root helper -----------------------------------------------------------------
+    def on_unmount(self) -> None:
+        # Closing its stdin ends the helper, and that ends read_listener. Leaving waits for that thread,
+        # so doing this any later would hang on quit.
+        if self.listener:
+            try:
+                self.listener.stdin.close()
+            except (AttributeError, OSError):
+                pass
+
     def send(self, **cmd) -> None:
         try:
             self.listener.stdin.write(json.dumps(cmd) + "\n")
