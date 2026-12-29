@@ -102,6 +102,7 @@ class Log:
         self.aps: dict[str, AP] = {}
         self.stations: dict[str, Station] = {}
         self.airtime: Counter = Counter()   # channel -> seconds listened
+        self.heard: Counter = Counter()     # channel -> frames heard
         self.dwell = 0.5
         self.own = own
 
@@ -160,6 +161,10 @@ def parse_channels(text: str) -> dict[int, int]:
     return {int(m[2]): int(m[1]) for m in re.finditer(r"\* (\d+)(?:\.\d+)? MHz \[(\d+)\](?!.*disabled)", text)}
 
 
+def _interrupt(*_):
+    raise KeyboardInterrupt
+
+
 class Monitor:
     """Turns the Wi-Fi card into a listener, and always puts it back."""
 
@@ -188,8 +193,7 @@ class Monitor:
             raise RuntimeError(f"{' '.join(cmd)}: {(r.stderr or r.stdout).strip()}")
 
     def __enter__(self):
-        for sig in (signal.SIGTERM, signal.SIGHUP):
-            signal.signal(sig, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+        self.before = {sig: signal.signal(sig, _interrupt) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
         try:
             _out("iw", "dev", MON, "del")  # left over from a crash
             if self.nm:
@@ -218,8 +222,8 @@ class Monitor:
         if self.nm:
             _out("nmcli", "dev", "set", self.wifi, "managed", "yes")
             _out("nmcli", "dev", "set", self.wifi, "autoconnect", "yes")
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            signal.signal(sig, signal.default_int_handler if sig == signal.SIGINT else signal.SIG_DFL)
+        for sig, handler in self.before.items():
+            signal.signal(sig, handler)
 
     def tune(self, ch: int) -> bool:
         ok = subprocess.run(["iw", "dev", MON, "set", "freq", str(self.channels[ch])], capture_output=True).returncode == 0
@@ -244,7 +248,7 @@ class Monitor:
                 yield fr, size
 
 
-def survey(mon: Monitor, seconds: int) -> Log:
+def survey(mon: Monitor, seconds: int, tell=None) -> Log:
     """Visit every channel once, then keep returning to the ones in use."""
     log = Log({mon.mac})
     visit, end = 0, time.monotonic() + seconds
@@ -255,7 +259,10 @@ def survey(mon: Monitor, seconds: int) -> Log:
         if mon.tune(ch):
             for fr, size in mon.frames(dwell):
                 log.add(fr, size, ch, visit)
+                log.heard[ch] += 1
             log.airtime[ch] += dwell
+        if tell:
+            tell(log, ch, max(0, end - time.monotonic()))
 
     say(f"  trying {len(mon.channels)} channels ...")
     for ch in mon.channels:
@@ -276,22 +283,28 @@ def survey(mon: Monitor, seconds: int) -> Log:
     return log
 
 
-def find(mon: Monitor, mac: str) -> None:
+def find(mon: Monitor, mac: str, tell=None) -> None:
     """Live signal meter for one device, to walk around with."""
     say(f"Looking for {mac} ...")
+    step = 0.5 if tell else 1                          # seconds per reading
     while True:
         spot = next((ch for ch in mon.channels if mon.tune(ch)
                      and any(mac in (f.station, f.bssid) for f, _ in mon.frames(0.6))), None)
         if spot is None:
+            if tell:
+                tell(0, None)
             say("  not heard, trying again (it may be quiet)")
             continue
         say(f"  on channel {spot}. Louder means closer. Ctrl-C stops.")
         mon.tune(spot)
         quiet = 0
-        while quiet < 15:
-            seen = [f.signal for f, _ in mon.frames(1) if f.signal is not None and
+        while quiet * step < 15:
+            seen = [f.signal for f, _ in mon.frames(step) if f.signal is not None and
                     (f.station == mac and f.uplink or f.kind == "beacon" and f.bssid == mac)]
             quiet = 0 if seen else quiet + 1
+            if tell:
+                tell(spot, max(seen) if seen else None)
+                continue
             print(f"{max(seen):4d} dBm  " + "#" * max(0, (max(seen) + 95) // 2) if seen else "  ... quiet", flush=True)
 
 
@@ -306,20 +319,25 @@ def as_root(argv: list[str]) -> None:
         os.execvp("sudo", ["sudo", "env", f"PYTHONPATH={root}", sys.executable, "-B", "-m", "cartographer", "--camera-sweep", *argv])
 
 
+def findings(log: Log) -> list[tuple[Station, str, list[str]]]:
+    """Stations worth knowing about, most serious first, then loudest."""
+    rows = [(s, *hit) for s in list(log.stations.values()) if (hit := judge_station(s, log.streaming(s)))]
+    return sorted(rows, key=lambda r: (list(LEVELS).index(r[1]), -r[0].best))
+
+
+def network_name(log: Log, bssid: str) -> str:
+    ap = log.aps.get(bssid)
+    return (ap.ssid or "a hidden network") if ap else "an unknown network"
+
+
 def report(log: Log) -> str:
-    out, rows = [], []
+    out, rows = [], findings(log)
     for a in log.aps.values():
         a.vendor = ap_vendor(a.bssid)
-    for s in log.stations.values():
-        if hit := judge_station(s, log.streaming(s)):
-            rows.append((s, *hit))
-    order = list(LEVELS)
-    rows.sort(key=lambda r: (order.index(r[1]), -r[0].best))
     clean = lambda t: "".join(c if c.isprintable() else "?" for c in t)
     out.append(f"HEARD ON THE AIR: {len(log.aps)} access points, {len(log.stations)} devices, {len(rows)} worth knowing about")
     for s, level, why in rows:
-        ap = log.aps.get(s.bssid)
-        net = (ap.ssid or "a hidden network") if ap else "an unknown network"
+        net = network_name(log, s.bssid)
         loud = f"{s.best} dBm" if s.best > -200 else "signal unknown"
         out.append("\n" + clean(f"{LEVELS[level]}: {s.mac}  {loud}, channel {s.channel}, on {net}"))
         out += [clean(f"    - {w}") for w in why]
@@ -331,6 +349,97 @@ def report(log: Log) -> str:
                "\nTo home in on one: cartographer --camera-sweep --find <address>"
                "\nNever an all-clear: wired, sleeping, cellular and memory-card cameras are silent here.")
     return "\n".join(out)
+
+
+def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor) -> int:
+    """The part of the sweep screen that runs as root. Takes one JSON command per line on stdin
+    ({"do": "listen", "seconds": 90} | {"do": "find", "mac": ...} | {"do": "stop"}) and writes JSON
+    events. When stdin closes, because the screen quit or crashed, it hands Wi-Fi back and exits."""
+    import json
+    import queue
+    import threading
+
+    jobs: queue.Queue = queue.Queue()
+    busy, closed = threading.Event(), threading.Event()
+    skip = 0                                       # jobs up to this one were stopped before they began
+
+    def emit(**event):
+        try:
+            out.write(json.dumps(event) + "\n")
+            out.flush()
+        except (OSError, ValueError):
+            pass
+
+    def read():
+        nonlocal skip
+        given = 0
+        for line in inp:
+            try:
+                cmd = json.loads(line)
+            except ValueError:
+                continue
+            if cmd.get("do") == "stop":
+                skip = given
+                if busy.is_set():
+                    os.kill(os.getpid(), signal.SIGTERM)
+            else:
+                given += 1
+                jobs.put(cmd)
+        closed.set()                               # before looking at busy, so one side always sees the other
+        jobs.put(None)
+        if busy.is_set():
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    last = 0.0
+
+    def survey_event(log, ch, left, final=False):
+        nonlocal last
+        if final or time.monotonic() - last > 0.4:
+            last = time.monotonic()
+            for a in log.aps.values():
+                a.vendor = a.vendor or ap_vendor(a.bssid)
+            emit(event="air", channel=ch, left=left, aps=len(log.aps), stations=len(log.stations), final=final,
+                 traffic=[[c, round(n / max(0.1, log.airtime[c]), 1)] for c, n in sorted(log.heard.items())],
+                 found=[dict(mac=s.mac, level=lv, why=why, signal=s.best if s.best > -200 else None, channel=s.channel,
+                             net=network_name(log, s.bssid)) for s, lv, why in findings(log)],
+                 networks=[dict(mac=a.bssid, name=a.ssid, signal=a.signal, why=w)
+                           for a in list(log.aps.values()) if (w := judge_ap(a))])
+
+    def stop(*_):                                  # a late "stop" must not kill the helper
+        if busy.is_set():
+            raise KeyboardInterrupt
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
+    threading.Thread(target=read, daemon=True).start()
+    emit(event="ready")
+    number = 0
+    while (cmd := jobs.get()) is not None:
+        number += 1
+        try:
+            busy.set()
+            if closed.is_set():
+                break
+            if number <= skip:
+                raise KeyboardInterrupt
+            mon = monitor()
+            with mon:
+                emit(event="started", do=cmd["do"])
+                if cmd["do"] == "find":
+                    find(mon, cmd["mac"].lower(), lambda ch, dbm: emit(event="meter", channel=ch, signal=dbm))
+                else:
+                    log = survey(mon, cmd["seconds"], survey_event)
+                    survey_event(log, 0, 0, final=True)
+                    if not log.aps:
+                        emit(event="error", text="heard no networks at all, so listening did not work on this card")
+        except KeyboardInterrupt:
+            pass
+        except (RuntimeError, OSError, KeyError, subprocess.TimeoutExpired) as err:
+            emit(event="error", text=str(err))
+        finally:
+            busy.clear()
+        emit(event="done")
+    return 0
 
 
 def main(seconds: int = 90, target: str = "") -> int:
