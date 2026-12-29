@@ -661,17 +661,17 @@ def judge_beacon(b: Beacon) -> tuple[str, str] | None:
 def bluetooth(seconds: int = 15) -> tuple[list[Beacon], str]:
     """Bluetooth LE devices in range, and a note when there is no list. Listens only."""
     if MAC_OS:
-        return [], "not available on macOS, use a phone app or a Linux laptop"
+        return [], "not on macOS, use a phone app or a Linux laptop"
     if not shutil.which("bluetoothctl"):
-        return [], "needs bluetoothctl (BlueZ)"
+        return [], "no bluetoothctl, install BlueZ"
     if not re.search(r"Powered: yes", _out("bluetoothctl", "show")):
-        return [], "Bluetooth is off or missing: turn it on and run again"
+        return [], "off or missing, turn Bluetooth on and run again"
     text = _out("bluetoothctl", "--timeout", str(seconds), "scan", "le", timeout=seconds + 10)
     if re.search(r"failed|not ?supported|not ?ready|error", text, re.I):
         return [], "scan failed, this Bluetooth radio may be too old for Bluetooth LE"
     macs = dict.fromkeys(re.findall(r"^Device ((?:[0-9A-F]{2}:){5}[0-9A-F]{2})", _out("bluetoothctl", "devices"), re.M))
     if not macs:
-        return [], "heard nothing at all, which is unusual. The radio may be blocked or too old for Bluetooth LE"
+        return [], "heard nothing, which is unusual. The radio may be blocked or too old for Bluetooth LE"
     return [parse_btinfo(m, _out("bluetoothctl", "info", m)) for m in macs], ""
 
 
