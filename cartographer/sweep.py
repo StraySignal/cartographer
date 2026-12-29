@@ -844,6 +844,8 @@ def main(argv: list[str] | None = None) -> int:
         jobs = plan(a.networks)
     except ValueError as err:
         ap.error(str(err))
+    from . import stamp   # it uses this module, so not at the top
+    taken = stamp.take([net for net, _, _ in jobs])
     if not scan.vendor_for("001132000000"):  # Synology, only in the full IEEE list
         say("Full manufacturer list not found (Debian/Ubuntu: ieee-data, Arch: hwdata). Using the built-in camera list.")
     if not jobs:
@@ -866,10 +868,10 @@ def main(argv: list[str] | None = None) -> int:
     if a.csv:
         with Path(a.csv).open("w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["Verdict", "IP", "Hostname", "MAC", "Manufacturer", "Reasons"])
+            w.writerow(["Verdict", "IP", "Hostname", "MAC", "Manufacturer", "Reasons", *stamp.COLUMNS])
             for e in evidence:
                 level, why = judge(e)
-                w.writerow([LEVELS[level], e.host.ip, e.host.hostname, e.host.mac, e.host.vendor, "; ".join(why)])
+                w.writerow([LEVELS[level], e.host.ip, e.host.hostname, e.host.mac, e.host.vendor, "; ".join(why), *taken.row()])
         say(f"Saved {a.csv}")
     if not jobs and not MAC_OS and any(is_wifi(n) for n in os.listdir("/sys/class/net")):
         from . import listen   # offline there is no connection to lose, so go straight on

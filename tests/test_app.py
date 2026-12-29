@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest import mock
 
-from cartographer import kinds, scan
+from cartographer import kinds, scan, stamp
 
 try:
     from cartographer import app as ui
@@ -12,6 +12,7 @@ except ImportError:   # Textual lives in the venv
     ui = None
 
 NET = "10.20.30.0/24"
+TAKEN = stamp.Stamp("field-laptop", "10.20.30.7", "02:cc:00:00:00:07", 1.8e9)
 
 
 def host(n, name="", vendor="", ports=(), rtt=1.0):
@@ -64,6 +65,9 @@ class Chart(unittest.TestCase):
 class Screen(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.gate = asyncio.Event()
+        p = mock.patch.object(stamp, "take", lambda nets: TAKEN)
+        p.start()
+        self.addCleanup(p.stop)
         self.asked = []
 
         async def sweep(cidrs, ports=True, concurrency=0):
@@ -226,6 +230,22 @@ class Screen(unittest.IsolatedAsyncioTestCase):
             self.assertIn("bad network", self.words(app, "#status"))
             self.assertEqual(self.asked, [])
 
+    async def test_the_strip_says_who_and_when(self):
+        self.gate.set()
+        for size, rows, words in (((120, 38), 2, TAKEN.text(99)), ((100, 30), 1, "field-laptop  10.20.30.7"), ((80, 24), 1, "field-laptop")):
+            app = ui.Cartographer(NET, autoscan=False)
+            async with app.run_test(size=size) as pilot:
+                await pilot.pause(0.3)
+                self.assertNotIn("field-laptop", self.words(app, "#title"))
+                await pilot.press("s")
+                await self.settle(pilot, app, ui.DONE)
+                await pilot.pause(0.3)
+                title = self.words(app, "#title")
+                self.assertIn(words, title)
+                self.assertIn(TAKEN.row()[3][:10], title)
+                self.assertEqual(app.query_one("#title").size.height, rows)
+                self.assertTrue(all(len(line) <= size[0] for line in title.split("\n")), title)
+
     async def test_export(self):
         import csv
         import tempfile
@@ -238,7 +258,7 @@ class Screen(unittest.IsolatedAsyncioTestCase):
                 await pilot.press("e")
                 await pilot.pause()
             rows = list(csv.reader(next(Path(home).glob("*.csv")).read_text().splitlines()))
-        self.assertEqual(rows[1], ["10.20.30.9", "nas.example", "02:4c:cd:00:00:09", "Synology Incorporated", "10.0 ms", "ssh,smb"])
+        self.assertEqual(rows[1], ["10.20.30.9", "nas.example", "02:4c:cd:00:00:09", "Synology Incorporated", "10.0 ms", "ssh,smb", *TAKEN.row()])
         self.assertEqual(len(rows), 4)
 
 

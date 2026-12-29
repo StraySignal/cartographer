@@ -26,7 +26,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Static
 
-from . import scan, sweep
+from . import scan, stamp, sweep
 from .sweep import CAMERA, FINE, HOUSE, LEVELS, LOOK, MAC_OS, SELF, SOUND, UNKNOWN
 
 ORDER = list(LEVELS)
@@ -114,6 +114,25 @@ class Stage:
     state: str = WAIT
     note: str = ""
     part: float | None = None                      # 0..1
+
+
+def title_bar(what: str, taken: stamp.Stamp | None, secs: float, width: int, tall: bool) -> Text:
+    """The top strip: a barcode drawn from who took this scan and when, with the same in words.
+    Under the bars when there is a row for it, else instead of them."""
+    bar = Text(no_wrap=True, style=f"{INK} on {VOLT}")
+    bar.append(" CARTOGRAPHER ", f"bold {VOLT} on {INK}")
+    bar.append(f"  {what}  ", "bold")
+    clock = f"  T+{int(secs):03d}S  {time.strftime('%H:%M:%S')} "
+    room = max(0, width - bar.cell_len - len(clock))
+    code = barcode("|".join(taken.row()) if taken else "", room)
+    bar.append(code if tall or not taken else taken.text(room).ljust(room))
+    bar.append(clock, "bold")
+    if tall:
+        words = taken.text(max(0, width - 16)) if taken else "not yet"
+        bar.append("\n")
+        bar.append(" TAKEN BY     ", f"bold {VOLT} on {INK}")
+        bar.append(f"  {words}")
+    return bar
 
 
 def bars(dbm: int | None) -> str:
@@ -666,7 +685,7 @@ class SweepApp(App):
     TITLE = "CARTOGRAPHER"
     CSS = """
     Screen { background: #0a0a0a; color: #eceae0; }
-    #title { height: 1; background: #c8ff00; color: #0a0a0a; }
+    #title { height: 2; background: #c8ff00; color: #0a0a0a; }
     #top { height: 15; margin: 1 1 0 1; }
     #pulse { width: 42; height: 15; }
     #radar { width: 32; height: 15; margin: 0 0 0 1; }
@@ -692,6 +711,7 @@ class SweepApp(App):
     FooterKey .footer-key--key { background: #c8ff00; color: #0a0a0a; }
     Meter { align: center middle; background: #000000 75%; }
     #meter { width: 74; height: 20; background: #0a0a0a; }
+    .small #title { height: 1; }
     .small #top { height: 8; margin: 0 1; }
     .small #pulse { height: 8; }
     .small #radar { width: 18; height: 8; }
@@ -724,6 +744,7 @@ class SweepApp(App):
         self.meter: Meter | None = None
         self.order: list[str] = []
         self.began = self.ended = time.monotonic()
+        self.stamp: stamp.Stamp | None = None
 
     # ---- layout --------------------------------------------------------------------------
     def compose(self) -> ComposeResult:
@@ -746,7 +767,7 @@ class SweepApp(App):
         yield Footer(show_command_palette=False)
 
     def on_resize(self, event) -> None:
-        self.screen.set_class(event.size.height < 38, "small")
+        self.screen.set_class(event.size.height < 39, "small")
         self.screen.set_class(event.size.width < 118, "narrow")
 
     def on_mount(self) -> None:
@@ -775,13 +796,8 @@ class SweepApp(App):
         if self.running or radar.active:
             radar.active, radar.contacts = self.running, self.contacts
             radar.refresh()
-        width = self.size.width
-        bar = Text(no_wrap=True, style=f"{INK} on {VOLT}")
-        bar.append(" CARTOGRAPHER ", f"bold {VOLT} on {INK}")
-        bar.append("  SWEEP  ", "bold")
-        bar.append(barcode(str(self.began), max(0, width - 48)))
-        bar.append(f"  T+{int((now if self.running else self.ended) - self.began):03d}S  {time.strftime('%H:%M:%S')} ", "bold")
-        self.query_one("#title", Static).update(bar)
+        self.query_one("#title", Static).update(title_bar(
+            "SWEEP", self.stamp, (now if self.running else self.ended) - self.began, self.size.width, not self.screen.has_class("small")))
 
         cameras = sum(c.level == CAMERA for c in self.contacts.values())
         pulse = self.query_one(Pulse)
@@ -916,6 +932,7 @@ class SweepApp(App):
         self.contacts.clear()
         self.warnings.clear()
         self.dirty = self.running = True
+        self.stamp = stamp.take(scan.parse_networks(" ".join(self.networks)) if self.networks else [])
         self.began = time.monotonic()
         self.query_one("#banner", Static).update("")
         self.stages = [Stage(t) for t in ("NETWORK", "WI-FI", "BLUETOOTH", "LISTENING")]
@@ -1151,9 +1168,9 @@ class SweepApp(App):
         path = Path.home() / f"cartographer-sweep-{time.strftime('%Y%m%d-%H%M%S')}.csv"
         with path.open("w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["Verdict", "What", "Address", "Where", "Signal dBm", "Reasons"])
+            w.writerow(["Verdict", "What", "Address", "Where", "Signal dBm", "Reasons", *stamp.COLUMNS])
             for c in sorted(self.contacts.values(), key=lambda c: ORDER.index(c.level)):
-                w.writerow([LEVELS[c.level], clean(c.name), c.address, clean(c.where), c.signal or "", clean("; ".join(c.why))])
+                w.writerow([LEVELS[c.level], clean(c.name), c.address, clean(c.where), c.signal or "", clean("; ".join(c.why)), *self.stamp.row()])
         self.notify(f"Saved {path}")
 
 
