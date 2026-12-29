@@ -602,7 +602,7 @@ class SweepApp(App):
             pulse.running, pulse.began = self.running, self.began
             pulse.label = verbs.get(on.title, on.title) if on else "STAND BY" if self.running else "SWEEP COMPLETE"
             finished = sum(st.state in (DONE, SKIP) for st in self.stages)
-            pulse.part = (finished + (on.part or 0.5 if on else 0)) / max(1, len(self.stages))
+            pulse.part = (finished + ((0.5 if on.part is None else on.part) if on else 0)) / max(1, len(self.stages))
             pulse.note = f"{finished + bool(on):02d}/{len(self.stages):02d}"
             pulse.notice((on.title, on.note) if on else None, cameras)
             pulse.refresh()

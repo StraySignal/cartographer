@@ -357,7 +357,8 @@ def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor) -> int:
     import threading
 
     jobs: queue.Queue = queue.Queue()
-    busy = threading.Event()
+    busy, closed = threading.Event(), threading.Event()
+    skip = 0                                       # jobs up to this one were stopped before they began
 
     def emit(**event):
         try:
@@ -367,16 +368,21 @@ def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor) -> int:
             pass
 
     def read():
+        nonlocal skip
+        given = 0
         for line in inp:
             try:
                 cmd = json.loads(line)
             except ValueError:
                 continue
             if cmd.get("do") == "stop":
+                skip = given
                 if busy.is_set():
                     os.kill(os.getpid(), signal.SIGTERM)
             else:
+                given += 1
                 jobs.put(cmd)
+        closed.set()                               # before looking at busy, so one side always sees the other
         jobs.put(None)
         if busy.is_set():
             os.kill(os.getpid(), signal.SIGTERM)
@@ -403,10 +409,16 @@ def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor) -> int:
         signal.signal(sig, stop)
     threading.Thread(target=read, daemon=True).start()
     emit(event="ready")
+    number = 0
     while (cmd := jobs.get()) is not None:
+        number += 1
         try:
-            mon = monitor()
             busy.set()
+            if closed.is_set():
+                break
+            if number <= skip:
+                raise KeyboardInterrupt
+            mon = monitor()
             with mon:
                 emit(event="started", do=cmd["do"])
                 if cmd["do"] == "find":

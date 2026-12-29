@@ -69,6 +69,25 @@ class Worker(unittest.TestCase):
         self.assertEqual((FakeMonitor.entered, FakeMonitor.left), (1, 1))
 
 
+    def test_quitting_while_the_card_is_still_being_set_up(self):
+        import time
+
+        class Slow(FakeMonitor):
+            def __init__(self):
+                time.sleep(3)                      # longer than the screen lives
+
+        start = time.monotonic()
+        with mock.patch.dict(globals(), FakeMonitor=Slow):
+            self.run_worker({"do": "find", "mac": STA})
+        self.assertLess(time.monotonic() - start, 2.5)
+        self.assertEqual(Slow.entered, Slow.left)
+
+    def test_stop_cancels_a_job_that_has_not_begun(self):
+        ev = self.run_worker({"do": "find", "mac": STA}, {"do": "stop"}, {"do": "listen", "seconds": 1})
+        self.assertEqual(sum(e["event"] == "done" for e in ev), 2)
+        self.assertTrue(any(e.get("final") for e in ev))      # the next job still runs
+
+
 class FakeListener:
     """Stands in for the root helper process."""
 
