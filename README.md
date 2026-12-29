@@ -16,8 +16,10 @@ The panel on top maps every address: a coloured block answered, dithered ones ar
 
 These are guesses, and this scan does not go looking for cameras. For that, use the sweep below. No reply does not prove an address is unused either: some devices ignore ping.
 
-Keys: left and right scroll the list sideways, s scan, x stop, / filter, e export CSV to ~, p toggle port probe, a fold the map away for just the list and again to bring it back, click a header to sort, q quit.
+Keys: left and right scroll the list sideways, s scan, x stop, / filter, e export CSV to ~ (with who took the scan and when), p toggle port probe, a fold the map away for just the list and again to bring it back, click a header to sort, q quit.
 Install: run `./cartographer.sh` once. It builds `.venv` itself (uv if present, else python3 -m venv; Debian needs `python3-venv`) and, on an interactive run, asks whether to install a `cartographer` command system-wide (symlink in /usr/local/bin via sudo, or ~/.local/bin without sudo). Answer `never` to stop the prompt. `./cartographer.sh --install` / `--uninstall` do it by hand.
+
+The strip along the top says who took the scan: computer name, IP, MAC, date and time. The barcode is drawn from those, so every scan has its own, but it is only a picture and no scanner can read it back. The same details go into every CSV export. Check for them before sharing a screenshot or a file.
 
 Update: `cartographer update` pulls the newest version of the branch it is on, and moves to the main one if that branch was merged and removed. It brings the Python packages up to date too. It stops if files were changed here. A copy that was not cloned with git gets swapped for a fresh clone of the main version after asking, and the old one is kept next to it.
 

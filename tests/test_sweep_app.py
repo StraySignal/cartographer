@@ -9,7 +9,7 @@ import threading
 import unittest
 from unittest import mock
 
-from cartographer import listen, scan, sweep
+from cartographer import listen, scan, stamp, sweep
 
 try:
     from textual.geometry import Size
@@ -18,6 +18,8 @@ except ImportError:   # Textual lives in the venv
     sweep_app = None
 
 RING, GW, STA = "02:aa:00:00:00:01", "02:00:00:00:00:01", "02:bb:00:00:00:02"
+
+TAKEN = stamp.Stamp("field-laptop", "10.0.0.9", "02:cc:00:00:00:09", 1.8e9)
 
 
 class FakeMonitor:
@@ -132,6 +134,7 @@ class Screen(unittest.IsolatedAsyncioTestCase):
             return hosts
         beacon = sweep.Beacon("C0:00:00:00:00:01", "Front", -60, [0x01D1])
         for p in (mock.patch.object(sweep, "plan", lambda n: [("10.0.0.0/24", "10.0.0.9", "10.0.0.1")]),
+                  mock.patch.object(stamp, "take", lambda nets: TAKEN),
                   mock.patch.object(sweep, "sweep_network", fake_net), mock.patch.object(sweep, "say", sweep.say),
                   mock.patch.object(sweep, "airspace", lambda: ([sweep.AP("Ring Setup", "02:dd:00:00:00:01", 60, "6")], "")),
                   mock.patch.object(sweep, "bluetooth", lambda: ([beacon], ""))):
@@ -280,6 +283,21 @@ class Screen(unittest.IsolatedAsyncioTestCase):
             p.running, clock[0] = False, 120.0
             p.notice(None, 1)
             self.assertEqual(p.fired, 104.8)
+
+    async def test_exports_say_who_took_them(self):
+        import csv
+        from pathlib import Path
+        app = sweep_app.SweepApp(no_listen="no sudo")
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, "home", return_value=Path(home)):
+            async with app.run_test(size=(120, 40)) as pilot:
+                await self.finish(app, pilot)
+                self.assertIn(TAKEN.text(99), str(app.query_one("#title").render()))
+                await pilot.press("e")
+                await pilot.pause()
+            rows = list(csv.reader(next(Path(home).glob("*.csv")).read_text().splitlines()))
+        self.assertEqual(rows[0][-4:], stamp.COLUMNS)
+        self.assertGreater(len(rows), 1)
+        self.assertTrue(all(r[-4:] == TAKEN.row() for r in rows[1:]))
 
     async def test_missing_parts_are_said_out_loud(self):
         with mock.patch.object(sweep, "airspace", side_effect=RuntimeError("boom")), \

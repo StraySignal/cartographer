@@ -17,8 +17,8 @@ from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.widgets import DataTable, Footer, Input, Static
 
-from . import kinds, scan
-from .sweep_app import ALERT, AMBER, ASH, BLUE, BONE, INK, PINK, VOLT, Canvas, Radar, barcode, big, clean
+from . import kinds, scan, stamp
+from .sweep_app import ALERT, AMBER, ASH, BLUE, BONE, INK, PINK, VOLT, Canvas, Radar, big, clean, title_bar
 
 COLUMNS = [("ip", "IP"), ("hostname", "Hostname"), ("mac", "MAC"), ("vendor", "Manufacturer"),
            ("rtt", "RTT"), ("ports", "Ports")]
@@ -336,7 +336,7 @@ class Cartographer(App):
     TITLE = "CARTOGRAPHER"
     CSS = """
     Screen { background: #0a0a0a; color: #eceae0; }
-    #title { height: 1; background: #c8ff00; color: #0a0a0a; }
+    #title { height: 2; background: #c8ff00; color: #0a0a0a; }
     #map { height: 16; margin: 1 1 0 1; }
     #bar { height: 1; margin: 1 1 0 1; }
     .tag { width: auto; padding: 0 1; background: #eceae0; color: #0a0a0a; text-style: bold; }
@@ -352,6 +352,7 @@ class Cartographer(App):
     #status { height: 1; margin: 0 1; color: #7d7b74; }
     Footer { background: #1b1b1a; }
     FooterKey .footer-key--key { background: #c8ff00; color: #0a0a0a; }
+    .small #title { height: 1; }
     .small #map { height: 9; margin: 0 1; }
     .small #bar, .small DataTable { margin: 0 1; }
     .small #net { width: 24; }
@@ -379,6 +380,7 @@ class Cartographer(App):
         self.sort_rev = False
         self.state = IDLE
         self.began = self.ended = time.monotonic()
+        self.stamp: stamp.Stamp | None = None
         self.ports_tried = ports                   # as it was when this scan started
         self.reset([])
 
@@ -435,12 +437,8 @@ class Cartographer(App):
             return                                 # starting up or closing down
         now = time.monotonic()
         took = 0 if self.state == IDLE else (now if self.state == RUN else self.ended) - self.began
-        bar = Text(no_wrap=True, style=f"{INK} on {VOLT}")
-        bar.append(" CARTOGRAPHER ", f"bold {VOLT} on {INK}")
-        bar.append("  SCAN  ", "bold")
-        bar.append(barcode(str(self.began), max(0, self.size.width - 47)))
-        bar.append(f"  T+{int(took):03d}S  {time.strftime('%H:%M:%S')} ", "bold")
-        self.query_one("#title", Static).update(bar)
+        self.query_one("#title", Static).update(title_bar(
+            "SCAN", self.stamp, took, self.size.width, not self.screen.has_class("small")))
         old = [a for a, at in self.found_at.items() if now - at >= FRESH]
         if self.state == RUN or old:
             self.query_one(Map).refresh()
@@ -464,6 +462,7 @@ class Cartographer(App):
         self.cidr = ", ".join(cidrs)
         self.workers.cancel_group(self, "scan")
         self.reset(cidrs)
+        self.stamp = stamp.take(cidrs)
         self._rebuild(self.size.width)
         self.state, self.began, self.ports_tried = RUN, time.monotonic(), self.ports
         self.run_scan(cidrs)
@@ -507,9 +506,9 @@ class Cartographer(App):
         path = Path.home() / f"cartographer-{time.strftime('%Y%m%d-%H%M%S')}.csv"
         with path.open("w", newline="") as f:
             w = csv.writer(f)
-            w.writerow([label for _, label in COLUMNS])
+            w.writerow([label for _, label in COLUMNS] + stamp.COLUMNS)
             for h in sorted(self.hosts.values(), key=lambda h: ipaddress.ip_address(h.ip)):
-                w.writerow(self._row(h))
+                w.writerow([*self._row(h), *(self.stamp.row() if self.stamp else [])])
         self.status(f"exported {len(self.hosts)} hosts to {path}")
 
     # ---- scan worker ---------------------------------------------------------------------
