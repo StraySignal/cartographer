@@ -68,6 +68,13 @@ case "${1:-}" in
   --uninstall) uninstall_link; exit $? ;;
 esac
 
+# The camera sweep needs only python3, so it works with no venv and no internet.
+for a in "$@"; do
+  case "$a" in
+    --camera-sweep|--security-sweep) PYTHONPATH="$d" exec python3 -m cartographer "$@" ;;
+  esac
+done
+
 [ -x "$d/.venv/bin/python" ] || setup_venv
 offer_install
 PYTHONPATH="$d" exec "$d/.venv/bin/python" -m cartographer "$@"
