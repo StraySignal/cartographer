@@ -754,6 +754,7 @@
 18-48-BE (hex) Amazon Technologies Inc.
 18-48-CA (hex) Murata Manufacturing Co., Ltd.
 18-4A-53 (hex) Apple, Inc.
+18-50-73 (hex) Tianjin HuaLai Technology CO., Ltd.
 18-55-E3 (hex) Apple, Inc.
 18-56-80 (hex) Intel Corporate
 18-56-C3 (hex) Apple, Inc.
@@ -5005,6 +5006,7 @@ E4-9C-67 (hex) Apple, Inc.
 E4-A4-71 (hex) Intel Corporate
 E4-A7-A0 (hex) Intel Corporate
 E4-AA-E4 (hex) Xiaomi Communications Co Ltd
+E4-AA-EC (hex) Tianjin Hualai Technology Co., Ltd
 E4-AD-CA (hex) Murata Manufacturing Co., Ltd.
 E4-AE-E4 (hex) Tuya Smart Inc.
 E4-B0-63 (hex) Espressif Inc.

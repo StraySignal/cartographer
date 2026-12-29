@@ -41,7 +41,7 @@ CAMERA_VENDORS = re.compile(
     r"(ring llc|blink by amazon|arlo tech|wyze labs|nest labs|hangzhou hikvision|prama hikvision|"
     r"hangzhou ezviz|zhejiang dahua|zhejiang huaray|zhejiang uniview|reolink|amcrest|foscam|"
     r"shenzhen foscam|axis communications|vivotek|hanwha vision|hanwha techwin|verkada|swann comm|"
-    r"lorex tech|tiandy|zmodo|shanghai imilab|mobotix|avigilon|geovision|xiongmai|"
+    r"lorex tech|tiandy|zmodo|tianjin hualai|shanghai imilab|mobotix|avigilon|geovision|xiongmai|"
     r"hangzhou xiongmai)", re.I)
 # Makers of both cameras and ordinary gear, or of the bare Wi-Fi chip inside something else.
 MIXED_VENDORS = [
@@ -212,6 +212,8 @@ def judge(e: Evidence) -> tuple[str, list[str]]:
 
 def isolation_warning(evidence: list[Evidence]) -> str:
     """Reason to distrust a quiet result, or ''."""
+    if not evidence:
+        return "Not connected, so no network was swept, only what is in radio range."
     others = [e for e in evidence if not e.role]
     gw = next((e.host.mac for e in evidence if e.role == GATEWAY and e.host.mac), "")
     if gw and sum(e.host.mac == gw for e in others) >= 3:
@@ -797,7 +799,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--camera-sweep", "--security-sweep", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("networks", nargs="*", help="CIDRs or IPs; default: the Wi-Fi network this computer is on")
     ap.add_argument("--csv", metavar="FILE", help="also save the device list")
+    ap.add_argument("--listen", metavar="SECONDS", nargs="?", type=int, const=90,
+                    help="Linux, sudo: hear devices on every Wi-Fi in range without joining any (default 90 s, disconnects Wi-Fi meanwhile)")
+    ap.add_argument("--find", metavar="ADDRESS", help="Linux, sudo: live signal meter for one device from --listen")
     a = ap.parse_args(argv)
+    if a.find and not re.fullmatch(r"([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", a.find):
+        ap.error("--find needs a hardware address like 12:34:56:78:9a:bc")
+    if a.listen is not None and a.listen < 10:
+        ap.error("--listen needs at least 10 seconds")
+    if a.listen or a.find:
+        if MAC_OS:
+            ap.error("listening works on Linux only")
+        from . import listen
+        return listen.main(a.listen or 90, a.find or "")
 
     ifaces = interfaces()
     route_if, gateway = default_route()
@@ -820,7 +834,7 @@ def main(argv: list[str] | None = None) -> int:
     if not scan.vendor_for("001132000000"):  # Synology, only in the full IEEE list
         say("Full manufacturer list not found (Debian/Ubuntu: ieee-data, Arch: hwdata). Using the built-in camera list.")
     if not jobs:
-        say("Not connected to a network, checking Wi-Fi in range only.")
+        say("Not connected to a network, checking what is in radio range.")
 
     start = time.monotonic()
     try:
@@ -844,6 +858,10 @@ def main(argv: list[str] | None = None) -> int:
                 level, why = judge(e)
                 w.writerow([LEVELS[level], e.host.ip, e.host.hostname, e.host.mac, e.host.vendor, "; ".join(why)])
         say(f"Saved {a.csv}")
+    if not jobs and not MAC_OS and any(is_wifi(n) for n in os.listdir("/sys/class/net")):
+        from . import listen   # offline there is no connection to lose, so go straight on
+        say("\nNo connection, so listening to all Wi-Fi in range instead.")
+        return listen.main()
     return 0
 
 
