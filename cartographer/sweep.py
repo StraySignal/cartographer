@@ -680,7 +680,7 @@ def say(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
 
 
-async def find_devices(net: str, local_ip: str) -> dict[str, str]:
+async def find_devices(net: str, local_ip: str, seen=None) -> dict[str, str]:
     """IP to MAC of everything on a directly connected network. Sending any packet makes the
     kernel look the address up (ARP), which devices answer even when they ignore ping. Needs no
     privileges and no ping command. Three rounds, since sleepy Wi-Fi gadgets miss some."""
@@ -702,18 +702,21 @@ async def find_devices(net: str, local_ip: str) -> dict[str, str]:
             await asyncio.sleep(2)
             found.update({ip: m for ip, m in neighbours().items() if ip in wanted})
             say(f"  round {rnd + 1} of 3: {len(found)} devices")
+            if seen:
+                seen(found)
     finally:
         s.close()
     return found
 
 
-async def sweep_network(net: str, local_ip: str, gateway: str) -> list[Evidence]:
+async def sweep_network(net: str, local_ip: str, gateway: str, seen=None, checked=None) -> list[Evidence]:
+    """seen({ip: mac}) is called as devices turn up, checked(evidence, done, total) as each is examined."""
     say(f"Sweeping {net} ...")
     ev: dict[str, Evidence] = {}
     if local_ip:
         if ipaddress.ip_address(local_ip) in ipaddress.ip_network(net):
             ev[local_ip] = Evidence(scan.Host(local_ip, alive=True), SELF)
-        for ip, mac in (await find_devices(net, local_ip)).items():
+        for ip, mac in (await find_devices(net, local_ip, seen)).items():
             ev[ip] = Evidence(scan.Host(ip, True, mac, scan.vendor_for(mac)), GATEWAY if ip == gateway else "")
         say("Asking cameras and sensors to announce themselves ...")
         await discover(ev, local_ip, str(ipaddress.ip_network(net).broadcast_address))
@@ -730,8 +733,13 @@ async def sweep_network(net: str, local_ip: str, gateway: str) -> list[Evidence]
                 names = await asyncio.gather(scan._rdns(e.host.ip), scan._mdns(e.host.ip), scan._netbios(e.host.ip))
                 e.host.hostname = next((n for n in names if n), "")
             await probe_host(e)
+        nonlocal done
+        done += 1
+        if checked:
+            checked(e, done, len(todo))
 
-    await asyncio.gather(*(one(e) for e in ev.values() if e.role != SELF))
+    done, todo = 0, [e for e in ev.values() if e.role != SELF]
+    await asyncio.gather(*map(one, todo))
     return list(ev.values())
 
 
@@ -793,6 +801,25 @@ def report(evidence: list[Evidence], air: tuple[list[AP], str], bt: tuple[list[B
     return "\n".join(out).lstrip("\n")
 
 
+def plan(networks: list[str]) -> list[tuple[str, str, str]]:
+    """(network, our address on it, its router) for each network to sweep. ValueError on a bad one."""
+    ifaces = interfaces()
+    route_if, gateway = default_route()
+    gateways = {route_if: gateway}
+    jobs = []
+    if networks:
+        for n in scan.parse_networks(" ".join(networks)):
+            own = next(((i, f) for i, f in ifaces if f.ip in ipaddress.ip_network(n)
+                        or ipaddress.ip_network(n).subnet_of(f.network)), None)
+            jobs.append((n, str(own[1].ip) if own else "", gateways.get(own[0], "") if own else ""))
+    else:
+        for i, f in pick_networks(ifaces, route_if):
+            if clamp(f) != f.network:
+                say(f"{f.network} is too big, sweeping only {clamp(f)} around this computer.")
+            jobs.append((str(clamp(f)), str(f.ip), gateways.get(i, "")))
+    return jobs
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="cartographer --camera-sweep",
                                  description="Look for cameras and sound sensors on this network and in Wi-Fi range")
@@ -813,24 +840,10 @@ def main(argv: list[str] | None = None) -> int:
         from . import listen
         return listen.main(a.listen or 90, a.find or "")
 
-    ifaces = interfaces()
-    route_if, gateway = default_route()
-    gateways = {route_if: gateway}
-    jobs: list[tuple[str, str, str]] = []
-    if a.networks:
-        try:
-            nets = scan.parse_networks(" ".join(a.networks))
-        except ValueError as err:
-            ap.error(str(err))
-        for n in nets:
-            own = next(((i, f) for i, f in ifaces if f.ip in ipaddress.ip_network(n)
-                        or ipaddress.ip_network(n).subnet_of(f.network)), None)
-            jobs.append((n, str(own[1].ip) if own else "", gateways.get(own[0], "") if own else ""))
-    else:
-        for i, f in pick_networks(ifaces, route_if):
-            if clamp(f) != f.network:
-                say(f"{f.network} is too big, sweeping only {clamp(f)} around this computer.")
-            jobs.append((str(clamp(f)), str(f.ip), gateways.get(i, "")))
+    try:
+        jobs = plan(a.networks)
+    except ValueError as err:
+        ap.error(str(err))
     if not scan.vendor_for("001132000000"):  # Synology, only in the full IEEE list
         say("Full manufacturer list not found (Debian/Ubuntu: ieee-data, Arch: hwdata). Using the built-in camera list.")
     if not jobs:

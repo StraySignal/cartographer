@@ -1,0 +1,201 @@
+import io
+import json
+import os
+import queue
+import signal
+import threading
+import unittest
+from unittest import mock
+
+from cartographer import listen, scan, sweep
+
+try:
+    from textual.geometry import Size
+    from cartographer import sweep_app
+except ImportError:   # Textual lives in the venv
+    sweep_app = None
+
+RING, GW, STA = "02:aa:00:00:00:01", "02:00:00:00:00:01", "02:bb:00:00:00:02"
+
+
+class FakeMonitor:
+    mac, channels = "02:cc:00:00:00:03", {1: 2412, 6: 2437}
+    entered = left = 0
+
+    def __enter__(self):
+        FakeMonitor.entered += 1
+        return self
+
+    def __exit__(self, *_):
+        FakeMonitor.left += 1
+
+    def tune(self, ch):
+        return True
+
+    def frames(self, seconds):
+        import time
+        time.sleep(0.02)
+        yield listen.Frame("beacon", "", GW, -30, ssid="Host private"), 200
+        yield listen.Frame("data", STA, GW, -45, True), 40000
+
+
+class Worker(unittest.TestCase):
+    def run_worker(self, *cmds):
+        FakeMonitor.entered = FakeMonitor.left = 0
+        r, w = os.pipe()
+        out = io.StringIO()
+        with os.fdopen(r) as inp, os.fdopen(w, "w") as pipe, mock.patch.object(scan, "vendor_for", return_value="Ring LLC"):
+            for c in cmds:
+                pipe.write(json.dumps(c) + "\n")
+            pipe.flush()
+            threading.Timer(1.5, pipe.close).start()    # the screen goes away
+            old = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+            try:
+                self.assertEqual(listen.worker(inp, out, FakeMonitor), 0)
+            finally:
+                for s, handler in old.items():
+                    signal.signal(s, handler)
+        return [json.loads(x) for x in out.getvalue().splitlines()]
+
+    def test_listen(self):
+        ev = self.run_worker({"do": "listen", "seconds": 1})
+        final = [e for e in ev if e.get("final")][0]
+        self.assertEqual((final["found"][0]["mac"], final["found"][0]["net"], final["found"][0]["level"]), (STA, "Host private", "camera"))
+        self.assertEqual(ev[-1]["event"], "done")
+
+    def test_wifi_comes_back_when_the_screen_dies(self):
+        ev = self.run_worker({"do": "find", "mac": STA})   # would run forever
+        self.assertTrue(any(e.get("signal") == -45 for e in ev))
+        self.assertEqual((FakeMonitor.entered, FakeMonitor.left), (1, 1))
+
+
+class FakeListener:
+    """Stands in for the root helper process."""
+
+    def __init__(self):
+        self.q = queue.Queue()
+        self.sent = []
+        self.stdin, self.stdout = self, iter(self.q.get, None)
+
+    def poll(self):
+        return None
+
+    def flush(self):
+        pass
+
+    def write(self, line):
+        cmd = json.loads(line)
+        self.sent.append(cmd)
+        if cmd["do"] == "listen":
+            for ev in (dict(event="air", channel=6, left=0, aps=9, stations=4, final=True, networks=[],
+                            found=[dict(mac=RING, level="camera", why=["sends a steady stream (about 400 kbit/s heard)"], signal=-51, channel=6, net="Home"),
+                                   dict(mac=STA, level="look", why=["generic chip"], signal=-70, channel=6, net="Host private")]),
+                       dict(event="done")):
+                self.q.put(json.dumps(ev))
+        elif cmd["do"] == "find":
+            for s in (-70, -60, None, -50):
+                self.q.put(json.dumps(dict(event="meter", channel=6, signal=s)))
+
+
+@unittest.skipUnless(sweep_app, "needs Textual")
+class Screen(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        async def fake_net(net, local, gw, seen=None, checked=None):
+            hosts = [sweep.Evidence(scan.Host("10.0.0.1", True, GW, "x"), sweep.GATEWAY),
+                     sweep.Evidence(scan.Host("10.0.0.5", True, RING, "Ring LLC", "Ring\x1b[2J-cam"))]
+            seen({h.host.ip: h.host.mac for h in hosts})
+            for i, h in enumerate(hosts, 1):
+                checked(h, i, 2)
+            return hosts
+        beacon = sweep.Beacon("C0:00:00:00:00:01", "Front", -60, [0x01D1])
+        for p in (mock.patch.object(sweep, "plan", lambda n: [("10.0.0.0/24", "10.0.0.9", "10.0.0.1")]),
+                  mock.patch.object(sweep, "sweep_network", fake_net), mock.patch.object(sweep, "say", sweep.say),
+                  mock.patch.object(sweep, "airspace", lambda: ([sweep.AP("Ring Setup", "02:dd:00:00:00:01", 60, "6")], "")),
+                  mock.patch.object(sweep, "bluetooth", lambda: ([beacon], ""))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    async def finish(self, app, pilot):
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if not app.running:
+                break
+        await pilot.pause(0.7)
+        self.assertFalse(app.running)
+
+    async def test_full_sweep_merges_and_homes_in(self):
+        helper = FakeListener()
+        app = sweep_app.SweepApp(listener=helper)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await self.finish(app, pilot)
+            ring = app.contacts[RING]
+            self.assertEqual((ring.level, ring.signal), ("camera", -51))
+            self.assertTrue(any("steady stream" in w for w in ring.why) and any("Ring" in w for w in ring.why))
+            self.assertEqual(app.contacts["bt C0:00:00:00:00:01"].level, "house")
+            self.assertEqual([s.state for s in app.stages], ["done"] * 4)
+            self.assertNotIn(GW, app.order)        # the router is fine, so hidden until asked for
+            await pilot.press("a")
+            await pilot.pause(0.7)
+            self.assertIn(GW, app.order)
+            await pilot.press("home", "f")
+            await pilot.pause(0.5)
+            self.assertEqual(helper.sent[-1]["do"], "find")
+            self.assertIn(-50, app.meter.history)
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            self.assertEqual(helper.sent[-1], {"do": "stop"})
+        helper.q.put(None)
+
+    async def test_block_letters_cover_every_headline(self):
+        for w in ("NETWORK", "WI-FI", "BLUETOOTH", "LISTENING", "0123456789 CAMERAS", "SEARCHING", "RIGHT HERE", "CLOSER", "FAR"):
+            self.assertLessEqual(set(w), set(sweep_app.FONT))
+            self.assertEqual(len({len(row) for row in sweep_app.big(w)}), 1)
+
+    async def test_panel_draws_at_every_moment_and_size(self):
+        p = sweep_app.Pulse()
+        for w, h in ((42, 15), (36, 8), (21, 6), (5, 3)):
+            with mock.patch.object(sweep_app.Pulse, "size", Size(w, h)):
+                for step in range(60):
+                    p.began, p.running, p.count, p.part = sweep_app.time.monotonic() - step / 10, step % 9 > 0, step % 3, step / 59
+                    p.fired = p.howled = sweep_app.time.monotonic() - step / 20
+                    p.howled -= step % 2 * 9
+                    lines = p.render().plain.split("\n")
+                    self.assertLessEqual(max(map(len, lines)), w)
+                    self.assertLessEqual(len([x for x in lines if x.strip()]), h)
+
+    async def test_pulses_follow_the_scan(self):
+        p, clock = sweep_app.Pulse(), [100.0]
+        with mock.patch.object(sweep_app.time, "monotonic", lambda: clock[0]):
+            p.running, p.began = True, 90.0
+            p.notice("checking 1", 0)
+            self.assertEqual(p.fired, 100.0)
+            clock[0] = 101.0                       # too soon after the last one
+            p.notice("checking 2", 0)
+            self.assertEqual(p.fired, 100.0)
+            clock[0] = 102.0
+            p.notice("checking 2", 0)
+            self.assertEqual(p.fired, 102.0)
+            clock[0] = 104.0                       # nothing new
+            p.notice("checking 2", 0)
+            self.assertEqual(p.fired, 102.0)
+            p.notice("checking 2", 1)              # a camera cuts in at once
+            self.assertEqual((p.fired, p.howled), (104.0, 104.0))
+            p.running, clock[0] = False, 120.0
+            p.notice(None, 1)
+            self.assertEqual(p.fired, 104.0)
+
+    async def test_missing_parts_are_said_out_loud(self):
+        with mock.patch.object(sweep, "airspace", side_effect=RuntimeError("boom")), \
+             mock.patch.object(sweep, "bluetooth", lambda: ([], "radio off")):
+            app = sweep_app.SweepApp(no_listen="no sudo")
+            async with app.run_test(size=(80, 24)) as pilot:
+                await self.finish(app, pilot)
+                self.assertEqual([s.state for s in app.stages], ["done", "skip", "skip", "skip"])
+                text = " ".join(app.warnings)
+                self.assertIn("radio off", text)
+                self.assertIn("no sudo", text)
+                self.assertIn(RING, app.contacts)
+
+
+if __name__ == "__main__":
+    unittest.main()

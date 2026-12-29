@@ -14,6 +14,14 @@ Install: run `./cartographer.sh` once. It builds `.venv` itself (uv if present, 
 
 ## Camera and sensor sweep
 
+    cartographer --sweep                      # everything below, on one live screen
+    cartographer --sweep --seconds 180        # listen for longer
+    cartographer --sweep --no-listen          # leave Wi-Fi connected, no sudo
+
+`--sweep` checks the network, the Wi-Fi in range and Bluetooth, then listens to every channel, with a running list of what it found and why. `f` homes in on the selected device by signal strength. Listening asks for your sudo password up front and disconnects your Wi-Fi while it runs, then puts it back. Without a suitable card, or over SSH, that step is skipped and the screen says so.
+
+The same checks as plain text:
+
     cartographer --camera-sweep               # or --security-sweep, same thing
     cartographer --camera-sweep --csv out.csv # also save the device list
 

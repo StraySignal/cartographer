@@ -198,6 +198,7 @@ def main() -> None:
     ap.add_argument("--auto", action="store_true", help="also sweep connected networks when networks are given")
     ap.add_argument("--no-ports", action="store_true", help="skip the port probe")
     ap.add_argument("--no-autoscan", action="store_true", help="wait for 's' before scanning")
+    ap.add_argument("--sweep", action="store_true", help="full camera and sensor sweep with a live screen")
     ap.add_argument("--camera-sweep", "--security-sweep", action="store_true",
                     help="no TUI: look for cameras and sound sensors, print a report (see README)")
     a = ap.parse_args()
