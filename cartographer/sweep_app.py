@@ -146,74 +146,22 @@ class Canvas:
             out.append("\n")
 
 
-def _face(half: str) -> tuple:
-    return tuple(row + row[-2::-1] for row in half.split())
+def _face(eyes: str, mouth: str, glance: bool = False) -> tuple:
+    """The wolf, one dot per "#". Eyes and mouth are the left half, mirrored."""
+    ears = "..#........ ..##....... ..#.#...... ..#..#..... ..#...##### .#......... .#......... "
+    rows = [row + row[-2::-1] for row in f"{ears} {eyes} ..###...... .....#..... {mouth}".split()]
+    if glance:                                     # both pupils to the right, toward the sound
+        for y, eye in enumerate((".###.", "#..##", "#..##", ".###."), 7):
+            rows[y] = rows[y][:4] + eye + rows[y][9:12] + eye + rows[y][17:]
+    return tuple(rows)
 
 
-# the wolf, one dot per "#", left half only
-IDLE = _face("""
-..#........
-..##.......
-..#.#......
-..#..#.....
-..#...#####
-.#.........
-.#.........
-.#..#......
-##..###....
-..#..###...
-..#........
-..###......
-.....#.....
-......#..##
-.......#.##
-.......#..#
-........###
-...........
-...........
-...........""")
-BARK = _face("""
-..#........
-..##.......
-..#.#......
-..#..#.....
-..#...#####
-.#.........
-.#.........
-.#..#......
-##..###....
-..#..###...
-..#........
-..###......
-.....#.....
-......#..##
-......#..##
-......#####
-......#.#..
-......#....
-.......#.#.
-........###""")
-HOWL = _face("""
-...........
-.#.........
-.###.......
-.#..##.....
-..#...#####
-..#......##
-.#.......##
-.#..###...#
-##.#...#..#
-..#.....###
-..#....#...
-..###.#....
-.....##....
-.....#.....
-......#....
-......#....
-.......#...
-........###
-...........
-...........""")
+_CALM, _CROSS, _SHUT = (".#...##.... ##..####... ..#.####... ..#..##....", ".#..#...... ##..###.... ..#..###... ..#........",
+                        ".#......... ##...##.... ..#.#..#... ..#........")
+_CLOSED = "......#..## .......#.## .......#..# ........### ........... ........... ..........."
+_OPEN = "......#..## ......#..## ......##### ......#.#.. ......#.... .......#.#. ........###"
+CALM, BARK, BLINK, LISTEN = _face(_CALM, _CLOSED), _face(_CALM, _OPEN), _face(_SHUT, _CLOSED), _face(_CALM, _CLOSED, True)
+ANGRY, SNAP = _face(_CROSS, _CLOSED), _face(_CROSS, _OPEN)
 
 
 class Pulse(Static):
@@ -221,21 +169,23 @@ class Pulse(Static):
 
     BOOT = 2.1                                     # seconds
     GAP, REST = 1.7, 4.0                           # least and most time between pulses
-    HOWLING = 2.2
 
     def __init__(self, **kw):
         super().__init__(**kw)
         self.began = 0.0
         self.running = False
         self.label, self.part, self.count, self.note = "", 0.0, 0, ""
-        self.fired = self.howled = -99.0
+        self.fired = -99.0
         self.seen: object = None
+        self.listening, self.channel = False, 0
+        self.traffic: dict[int, float] = {}        # channel -> frames a second
+        self.hot: set[int] = set()                 # channels a camera was heard on
 
     def notice(self, news: object, count: int) -> None:
-        """Fire a pulse when the scan has done something, and howl when it turned up a camera."""
+        """Fire a pulse when the scan has done something, and right away when it turned up a camera."""
         now = time.monotonic()
         if count > self.count:
-            self.fired = self.howled = now
+            self.fired = now
         elif self.running and now - self.began > self.BOOT and (
                 now - self.fired > self.REST or news != self.seen and now - self.fired > self.GAP):
             self.fired, self.seen = now, news
@@ -303,31 +253,15 @@ class Pulse(Static):
         c = Canvas(w, min(5, h - 4 - 2 * tall) if tall else h - 3)
         px, py = w * 2, c.rows * 4
         mid = py / 2 - 0.5
-        now = time.monotonic()
-        fired, howling = now - self.fired, now - self.howled < self.HOWLING
-        loud = HOT if howling else ink
-        cx = c.picture(HOWL if howling else BARK if fired < 0.4 else IDLE, loud) + 9
-        spin = t * 5 if self.running else 0.8     # crossed circle
-        for i in range(20):
-            c.dot(cx + 3.6 * math.cos(i * math.tau / 20), mid + 3.6 * math.sin(i * math.tau / 20), ink)
-        c.line(cx - 6 * math.cos(spin), mid - 6 * math.sin(spin), cx + 6 * math.cos(spin), mid + 6 * math.sin(spin), ink)
-        x0, x1 = cx + 9, px - 2                        # ruler, and pulses fanning out along it
-        origin, reach = x0 + 5, x1 - x0 - 7
-        if 0.12 < fired < 1.6:                     # nested cones from one point, stretching away and fading
-            go = (fired - 0.12) / 1.48
-            for i in reversed(range(4)):
-                if go > i * 0.12:
-                    x = origin + reach * (i + 1) * 0.25 * (0.4 + 0.6 * go)
-                    st = ((HOT, "#d9265b", "#a31d45", "#6b132d", "#3d0b1a") if howling else
-                          (VOLT, "#a4d010", "#76921a", "#4c5c14", "#2c3510"))[min(4, i + int(max(0, go - 0.55) * 7))]
-                    c.line(origin, mid, x, 0, st)
-                    c.line(origin, mid, x, py - 1, st)
-                    c.line(x, 0, x, py - 1, st)
+        fired = time.monotonic() - self.fired
+        bark, found = fired < 0.4, self.count > 0
+        look = (SNAP if bark else ANGRY) if found else BARK if bark and not self.listening else \
+            BLINK if self.running and t % 5 > 4.8 else LISTEN if self.listening else CALM
+        x = c.picture(look, HOT if found else ink)
+        if self.listening:
+            self.draw_channels(c, x + 5, px - 2, t)
         else:
-            c.line(origin, 0, origin, py - 1, ink)
-        c.line(x0, mid, x1, mid, ink)
-        for x in (x0, x1):
-            c.line(x, mid - 2, x, mid + 2, ink)
+            self.draw_pulse(c, x + 9, px - 2, t, fired, ink)
         c.write(out)
         # the count: lime while empty, hot pink from the first hit, never a reassuring colour at the end
         color = HOT if self.count else VOLT if self.running else ASH
@@ -340,6 +274,61 @@ class Pulse(Static):
         if tall:
             out.append("▔" * 3 + " " * (w - 6) + "▔" * 3, color)
         return out
+
+
+    def draw_pulse(self, c: Canvas, cx: int, x1: int, t: float, fired: float, ink: str) -> None:
+        """A turning crossed circle, and cones that fan out along a ruler with each pulse."""
+        bottom = c.rows * 4 - 1
+        mid = bottom / 2
+        spin = t * 5 if self.running else 0.8
+        for i in range(20):
+            c.dot(cx + 3.6 * math.cos(i * math.tau / 20), mid + 3.6 * math.sin(i * math.tau / 20), ink)
+        c.line(cx - 6 * math.cos(spin), mid - 6 * math.sin(spin), cx + 6 * math.cos(spin), mid + 6 * math.sin(spin), ink)
+        x0 = cx + 9
+        origin, reach = x0 + 5, x1 - x0 - 7
+        if 0.12 < fired < 1.6:                     # nested cones from one point, stretching away and fading
+            go = (fired - 0.12) / 1.48
+            fade = (HOT, "#d9265b", "#a31d45", "#6b132d", "#3d0b1a") if self.count else (VOLT, "#a4d010", "#76921a", "#4c5c14", "#2c3510")
+            for i in reversed(range(4)):
+                if go > i * 0.12:
+                    x = origin + reach * (i + 1) * 0.25 * (0.4 + 0.6 * go)
+                    st = fade[min(4, i + int(max(0, go - 0.55) * 7))]
+                    c.line(origin, mid, x, 0, st)
+                    c.line(origin, mid, x, bottom, st)
+                    c.line(x, 0, x, bottom, st)
+        else:
+            c.line(origin, 0, origin, bottom, ink)
+        c.line(x0, mid, x1, mid, ink)
+        for x in (x0, x1):
+            c.line(x, mid - 2, x, mid + 2, ink)
+
+    def draw_channels(self, c: Canvas, x0: int, x1: int, t: float) -> None:
+        """How much is heard on each channel, with sound rolling from the bars to the wolf's ear."""
+        base, ear = c.rows * 4 - 3, 5
+        busy = sorted(sorted(self.traffic, key=self.traffic.get)[-16:])
+        if self.channel and self.channel not in busy:
+            busy = sorted(busy + [self.channel])
+        step = (x1 - x0 - 4) / max(8, len(busy))
+        top = math.log1p(max(self.traffic.values(), default=1) or 1)
+        bars = [(x0 + 4 + step * (i + 0.5), ch, round(1 + (base - 5) * math.log1p(self.traffic.get(ch, 0)) / top)
+                 if self.traffic.get(ch) else 0) for i, ch in enumerate(busy)]
+        for i, (x, ch, tall) in enumerate(bars):   # waves first, so the bars stay on top
+            if tall:
+                go = (t * 0.45 + i * 0.381966) % 1
+                wx, wy = x + (x0 - x) * go, (base - tall - 1) + (ear - (base - tall - 1)) * go
+                size = 1.5 + 2.5 * go
+                st = HOT if ch in self.hot else VOLT if ch == self.channel else "#76921a" if go > 0.5 else "#4c5c14"
+                for k in range(-4, 5):
+                    c.dot(wx + (k / 4) ** 2 * size * 0.6, wy + k / 4 * size, st)
+        c.line(x0, base, x1, base, VOLT)
+        for x in (x0, x1):
+            c.line(x, base - 2, x, base + 2, VOLT)
+        for x, ch, tall in bars:
+            if tall:
+                for d in (0, 1):
+                    c.line(x + d, base - 1, x + d, base - tall, HOT if ch in self.hot else VOLT if ch == self.channel else "#76921a")
+            if ch == self.channel:
+                c.line(x + 3, 0, x + 3, base + 2, BONE)
 
 
 class Radar(Static):
@@ -596,7 +585,7 @@ class SweepApp(App):
 
         cameras = sum(c.level == CAMERA for c in self.contacts.values())
         pulse = self.query_one(Pulse)
-        verbs = {"NETWORK": "SWEEPING NETWORK", "WI-FI": "SCANNING AIRWAVES", "BLUETOOTH": "CALLING BEACONS", "LISTENING": "LISTENING IN"}
+        verbs = {"NETWORK": "SENDING PULSES", "WI-FI": "SCANNING AIRWAVES", "BLUETOOTH": "CALLING BEACONS", "LISTENING": "LISTENING IN"}
         on = next((st for st in self.stages if st.state == RUN), None)
         if self.running or pulse.running or not pulse.label:
             pulse.running, pulse.began = self.running, self.began
@@ -604,6 +593,7 @@ class SweepApp(App):
             finished = sum(st.state in (DONE, SKIP) for st in self.stages)
             pulse.part = (finished + ((0.5 if on.part is None else on.part) if on else 0)) / max(1, len(self.stages))
             pulse.note = f"{finished + bool(on):02d}/{len(self.stages):02d}"
+            pulse.listening = bool(on and on.title == "LISTENING")
             pulse.notice((on.title, on.note) if on else None, cameras)
             pulse.refresh()
         flagged = sum(c.level in FLAGGED for c in self.contacts.values())
@@ -863,6 +853,9 @@ class SweepApp(App):
         st = self.stages[3] if self.stages else Stage("")
         kind = ev.get("event")
         if kind == "air":
+            pulse = self.query_one(Pulse)
+            pulse.channel, pulse.traffic = ev["channel"], {c: n for c, n in ev.get("traffic", [])}
+            pulse.hot = {f["channel"] for f in ev["found"] if f["level"] == CAMERA}
             if not ev["final"]:
                 st.part = 1 - ev["left"] / self.seconds
                 st.note = f"ch {ev['channel']:<3} {ev['aps']} networks, {ev['stations']} devices, {ev['left']:.0f}s"

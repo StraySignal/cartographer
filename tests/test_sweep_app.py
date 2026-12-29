@@ -61,6 +61,8 @@ class Worker(unittest.TestCase):
         ev = self.run_worker({"do": "listen", "seconds": 1})
         final = [e for e in ev if e.get("final")][0]
         self.assertEqual((final["found"][0]["mac"], final["found"][0]["net"], final["found"][0]["level"]), (STA, "Host private", "camera"))
+        self.assertEqual({c for c, _ in final["traffic"]}, {1, 6})
+        self.assertTrue(all(rate > 0 for _, rate in final["traffic"]))
         self.assertEqual(ev[-1]["event"], "done")
 
     def test_wifi_comes_back_when_the_screen_dies(self):
@@ -176,8 +178,9 @@ class Screen(unittest.IsolatedAsyncioTestCase):
             with mock.patch.object(sweep_app.Pulse, "size", Size(w, h)):
                 for step in range(60):
                     p.began, p.running, p.count, p.part = sweep_app.time.monotonic() - step / 10, step % 9 > 0, step % 3, step / 59
-                    p.fired = p.howled = sweep_app.time.monotonic() - step / 20
-                    p.howled -= step % 2 * 9
+                    p.fired = sweep_app.time.monotonic() - step / 20
+                    p.listening, p.channel = step % 2 > 0, step
+                    p.traffic, p.hot = {ch: ch * 9.5 for ch in range(step % 40)}, {3}
                     lines = p.render().plain.split("\n")
                     self.assertLessEqual(max(map(len, lines)), w)
                     self.assertLessEqual(len([x for x in lines if x.strip()]), h)
@@ -198,7 +201,7 @@ class Screen(unittest.IsolatedAsyncioTestCase):
             p.notice("checking 2", 0)
             self.assertEqual(p.fired, 102.0)
             p.notice("checking 2", 1)              # a camera cuts in at once
-            self.assertEqual((p.fired, p.howled), (104.0, 104.0))
+            self.assertEqual(p.fired, 104.0)
             p.running, clock[0] = False, 120.0
             p.notice(None, 1)
             self.assertEqual(p.fired, 104.0)

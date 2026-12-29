@@ -102,6 +102,7 @@ class Log:
         self.aps: dict[str, AP] = {}
         self.stations: dict[str, Station] = {}
         self.airtime: Counter = Counter()   # channel -> seconds listened
+        self.heard: Counter = Counter()     # channel -> frames heard
         self.dwell = 0.5
         self.own = own
 
@@ -258,6 +259,7 @@ def survey(mon: Monitor, seconds: int, tell=None) -> Log:
         if mon.tune(ch):
             for fr, size in mon.frames(dwell):
                 log.add(fr, size, ch, visit)
+                log.heard[ch] += 1
             log.airtime[ch] += dwell
         if tell:
             tell(log, ch, max(0, end - time.monotonic()))
@@ -396,6 +398,7 @@ def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor) -> int:
             for a in log.aps.values():
                 a.vendor = a.vendor or ap_vendor(a.bssid)
             emit(event="air", channel=ch, left=left, aps=len(log.aps), stations=len(log.stations), final=final,
+                 traffic=[[c, round(n / max(0.1, log.airtime[c]), 1)] for c, n in sorted(log.heard.items())],
                  found=[dict(mac=s.mac, level=lv, why=why, signal=s.best if s.best > -200 else None, channel=s.channel,
                              net=network_name(log, s.bssid)) for s, lv, why in findings(log)],
                  networks=[dict(mac=a.bssid, name=a.ssid, signal=a.signal, why=w)
