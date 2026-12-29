@@ -165,6 +165,11 @@ class Canvas:
         for i in range(n + 1):
             self.dot(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, style)
 
+    def wipe(self, x0: float, x1: float, y: float) -> None:
+        """Empty the cells a level line runs through."""
+        for x in range(max(0, round(x0) // 2), min(self.cols - 1, round(x1) // 2) + 1):
+            self.bits[round(y) // 4][x] = 0
+
     def picture(self, rows, style: str) -> int:
         """One dot per "#", at the left edge. Returns the width in dots."""
         top = max(0, self.rows * 4 - len(rows)) // 2
@@ -208,6 +213,7 @@ class Pulse(Static):
     """The panel in the top left corner: boots up, then sends pulses for as long as the sweep runs."""
 
     SPEED, APART, LAST = 42, 0.17, 1.3             # triangles: dots a second, seconds between, box lengths until gone
+    FRESH = 10                                     # dots a triangle travels before the ruler covers it
     BOOT = 2.1                                     # seconds
     GAP, REST = 2.2, 4.0                           # least and most time between pulses
 
@@ -330,18 +336,30 @@ class Pulse(Static):
         # Four triangles share one corner that never moves, and their fronts run along the ruler and out of
         # the box. Each has a brightness of its own, the same all over, that drops as its front moves on.
         edge = c.cols * 2 - 1 - origin
-        waves = False
-        for i in range(4):                         # oldest first, so where they share a cell the brighter one shows
-            front = (fired - 0.12 - i * self.APART) * self.SPEED
-            if not 0 < front < edge * self.LAST:
-                continue
-            waves = True
+        fronts = [(fired - 0.12 - i * self.APART) * self.SPEED for i in range(4)]
+        fronts = [f for f in fronts if 0 < f < edge * self.LAST]
+
+        def wave(front: float) -> None:
             style = mix(HOT if self.count else VOLT, INK, front / (edge * self.LAST))
             for d in range(min(edge, round(front)) + 1):
                 for y in (-mid, mid):
                     c.dot(origin + d, mid + y * min(1, d / front), style)
             c.line(origin + front, 0, origin + front, bottom, style)
-        if not waves:
+
+        # Oldest first, so where two share a cell the brighter one shows. A cell has one colour, so a dim wave
+        # in the ruler's cells would light up there: it passes behind the ruler, and only a fresh one crosses it.
+        for f in (f for f in fronts if f >= self.FRESH):
+            wave(f)
+        if fronts:
+            c.wipe(x0, x1, mid)
+            c.wipe(x1, x1, mid + 2)                # the foot of the end cap
+            for f in (f for f in fronts if f < self.FRESH):
+                wave(f)
+            if self.FRESH <= fronts[-1] < edge:    # the corner they all share
+                for d in (1, 2):
+                    for y in (-0.7, 0.7):
+                        c.dot(origin + d, mid + y * d, ink)
+        else:
             c.line(origin, 0, origin, bottom, ink)
         c.line(x0, mid, x1, mid, ink)
         for x in (x0, x1):

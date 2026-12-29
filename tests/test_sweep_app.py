@@ -322,6 +322,18 @@ class Screen(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(left)                                       # a front made it out of the box
             self.assertEqual(waves, {})                                 # over before the next pulse
 
+    async def test_dim_waves_do_not_light_up_around_the_ruler(self):
+        p = sweep_app.Pulse()
+        p.running = True
+
+        def cells(fired):
+            c = sweep_app.Canvas(42, 5)
+            p.draw_pulse(c, 30, 82, 1.0, fired, sweep_app.VOLT)
+            return [[b if st == sweep_app.VOLT else 0 for b, st in zip(bits, ink)][28:] for bits, ink in zip(c.bits, c.ink)]
+
+        for ms in range(150, 2200, 25):
+            self.assertEqual(cells(ms / 1000), cells(99))               # past the fresh ones, only the ruler is bright
+
     async def test_missing_parts_are_said_out_loud(self):
         with mock.patch.object(sweep, "airspace", side_effect=RuntimeError("boom")), \
              mock.patch.object(sweep, "bluetooth", lambda: ([], "radio off")):
