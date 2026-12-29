@@ -7,6 +7,8 @@ name=cartographer
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}/$name"
 declined="$cfg/no-install-prompt"
 
+repo="https://github.com/StraySignal/cartographer.git"
+
 setup_venv() {
   echo "$name: first run, creating virtualenv in $d/.venv ..." >&2
   if command -v uv >/dev/null 2>&1; then
@@ -63,7 +65,84 @@ offer_install() {
   esac
 }
 
+say() { echo "$name: $*" >&2; }
+
+# Pull the newest version of whatever branch this copy is on. Never touches local changes.
+update() {
+  command -v git >/dev/null 2>&1 || { say "updating needs git."; return 1; }
+  [ -w "$d" ] || { say "no permission to change $d."; return 1; }
+  [ -e "$d/.git" ] || { replace_copy; return; }
+  local old new branch up main
+  if [ -n "$(git -C "$d" status --porcelain --untracked-files=no)" ]; then
+    say "not updated, these files were changed here:"
+    git -C "$d" status --short --untracked-files=no >&2
+    return 1
+  fi
+  echo "Checking for updates ..."
+  git -C "$d" fetch -q --prune origin || { say "could not reach the update server. Nothing changed."; return 1; }
+  old="$(git -C "$d" rev-parse HEAD)" || return 1
+  branch="$(git -C "$d" symbolic-ref -q --short HEAD)" || { say "not on a branch, so there is nothing to follow. Try: git -C $d switch main"; return 1; }
+  up="origin/$branch"
+  if ! git -C "$d" rev-parse -q --verify "$up" >/dev/null; then
+    # the branch was merged and deleted: go back to the main one, the local branch stays
+    main="$(git -C "$d" ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/\([^[:space:]]*\).*|\1|p')"
+    [ -n "$main" ] || { say "could not tell which branch to follow. Nothing changed."; return 1; }
+    echo "Branch $branch is gone, moving to $main."
+    git -C "$d" switch -q "$main" || return 1
+    branch="$main" up="origin/$main"
+  fi
+  git -C "$d" merge -q --ff-only "$up" >/dev/null 2>&1 || {
+    say "not updated: this copy of $branch has its own commits, or a file in the way."
+    return 1
+  }
+  new="$(git -C "$d" rev-parse HEAD)"
+  if [ "$old" = "$new" ]; then
+    echo "Already up to date ($branch, $(git -C "$d" log -1 --format='%h, %cs'))."
+  else
+    echo "Updated $branch to $(git -C "$d" log -1 --format='%h, %cs'):"
+    git -C "$d" log --no-merges --format='  %s' -n 10 "$old..$new"
+  fi
+  finish
+}
+
+# A copy that was not cloned has nothing to pull into: put a fresh clone in its place.
+replace_copy() {
+  local ans kept fresh
+  echo "$d is a plain copy, not a git clone, so it cannot be updated in place."
+  [ -t 0 ] || { say "run this in a terminal to swap it for a fresh one."; return 1; }
+  kept="$d.old-$(date +%Y%m%d-%H%M%S)"
+  printf "Swap it for a fresh one from GitHub? The old one is kept as %s [y/N] " "$kept"
+  read -r ans || return 1
+  case "$ans" in [yY]|[yY][eE][sS]) ;; *) echo "Nothing changed."; return 1 ;; esac
+  fresh="$(mktemp -d "$d.new-XXXXXX")" || return 1
+  git clone -q "$repo" "$fresh" && chmod 755 "$fresh" || { rm -rf "$fresh"; say "download failed. Nothing changed."; return 1; }
+  mv "$d" "$kept" || { rm -rf "$fresh"; say "could not move $d. Nothing changed."; return 1; }
+  mv "$fresh" "$d" || { mv "$kept" "$d"; say "swap failed, the old copy is back."; return 1; }
+  if [ -d "$kept/.venv" ]; then mv "$kept/.venv" "$d/.venv"; fi
+  cd "$d" || return 1
+  echo "Updated to $(git -C "$d" log -1 --format='%h, %cs'). Old copy: $kept"
+  finish
+}
+
+# The rest is the new version's job, it knows best what it needs.
+finish() {
+  if grep -q -- '--finish-update)' "$d/cartographer.sh"; then exec "$d/cartographer.sh" --finish-update; fi
+}
+
+finish_update() {
+  if [ ! -x "$d/.venv/bin/python" ]; then
+    setup_venv
+  elif ! "$d/.venv/bin/python" -c "import textual" 2>/dev/null; then
+    say "the virtualenv is broken, building it again"
+    rm -rf "$d/.venv"
+    setup_venv
+  fi
+  offer_install
+}
+
 case "${1:-}" in
+  update|--update) update; exit $? ;;
+  --finish-update) finish_update; exit $? ;;
   --install)   install_link; exit $? ;;
   --uninstall) uninstall_link; exit $? ;;
 esac
