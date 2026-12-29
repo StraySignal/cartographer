@@ -121,6 +121,40 @@ class Screen(unittest.IsolatedAsyncioTestCase):
             await pilot.press("p")                 # only counts from the next scan
             self.assertEqual({str(c) for c in app.query_one("#table").get_column("ports")}, {"not checked"})
 
+    async def test_the_radar_leaves_the_legend_alone(self):
+        self.gate.set()
+        for width, full in ((112, False), (118, False), (119, True), (200, True)):
+            app = ui.Cartographer(NET)
+            async with app.run_test(size=(width, 38)) as pilot:
+                await self.settle(pilot, app, ui.DONE)
+                page = self.words(app, "#map")
+                self.assertEqual("▲ SERVER   1" in page and "FAST REPLY" in page, full, width)
+                self.assertEqual("001 ANSWERED".replace("1", "3") in page, not full, width)
+
+    async def test_says_so_when_ping_gets_nothing(self):
+        self.gate.set()
+        for found in ({}, {"10.20.30.40": HOSTS["10.20.30.40"]}):
+            with mock.patch.dict(HOSTS, found, clear=True):
+                app = ui.Cartographer(NET)
+                async with app.run_test(size=(80, 24)) as pilot:
+                    await self.settle(pilot, app, ui.DONE)
+                    self.assertIn("Nothing answered ping", self.words(app, "#status"))
+
+    async def test_ports_can_be_reached_on_a_small_screen(self):
+        self.gate.set()
+        many = {"10.20.30.9": host(9, ports=[21, 22, 23, 53, 80, 443, 445])}
+        with mock.patch.dict(HOSTS, many, clear=True):
+            app = ui.Cartographer(NET)
+            async with app.run_test(size=(80, 24)) as pilot:
+                await self.settle(pilot, app, ui.DONE)
+                t = app.query_one("#table")
+                await pilot.press(*["right"] * 8)
+                await pilot.pause(0.4)
+                self.assertGreater(t.scroll_x, 0)
+                await pilot.press("slash", *"ssh", "space", *"telnet")
+                await pilot.pause()
+                self.assertEqual(t.row_count, 1)
+
     async def test_sort_filter_and_the_picked_device(self):
         app = ui.Cartographer(NET)
         async with app.run_test(size=(120, 38)) as pilot:

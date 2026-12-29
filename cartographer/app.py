@@ -30,6 +30,7 @@ IDLE, RUN, STOPPED, DONE = "idle", "run", "stopped", "done"
 VERB = {IDLE: "STAND BY", RUN: "CALLING ADDRESSES", STOPPED: "STOPPED EARLY", DONE: "SCAN FINISHED"}
 FAINT, WAITING, SILENT = "#3a3a34", "#93bf0a", "#55544f"
 LANES = 96                                         # addresses called at the same time
+ROOMY = 119                                        # columns the full panel needs
 FRESH = 1.5                                        # seconds a new contact stands out
 
 
@@ -185,7 +186,7 @@ class Map(Static):
         if w < 40 or h < 9:
             return Text("")
         app, now = self.app, time.monotonic()
-        full = w >= 110 and h >= 16
+        full = w >= ROOMY - 2 and h >= 16
         ink = VOLT if app.state == RUN else ASH
         b = Board(w, h)
         n = len(app.nets)
@@ -411,7 +412,7 @@ class Cartographer(App):
 
     def on_resize(self, event) -> None:
         w, h = event.size
-        self.screen.set_class(h < 34 or w < 112, "small")
+        self.screen.set_class(h < 34 or w < ROOMY, "small")
         self.screen.set_class(h < 20 or w < 50, "tiny")
         self._rebuild(w)
 
@@ -461,7 +462,7 @@ class Cartographer(App):
         self.cidr = ", ".join(cidrs)
         self.workers.cancel_group(self, "scan")
         self.reset(cidrs)
-        self.query_one(DataTable).clear()
+        self._rebuild(self.size.width)
         self.state, self.began, self.ports_tried = RUN, time.monotonic(), self.ports
         self.run_scan(cidrs)
 
@@ -507,8 +508,13 @@ class Cartographer(App):
                 self._upsert(host)
             self.status(f"sweeping {self.cidr}  {done}/{total}  contacts: {len(self.found)}{off}")
         self.state, self.ended = DONE, time.monotonic()
-        self.status(f"done: {len(self.found)} contacts in {self.ended - self.began:.1f}s{off}. No reply does not mean unused")
+        self.status(f"done: {len(self.found)} contacts in {self.ended - self.began:.1f}s{off}. {self.caveat()}")
         self.query_one(Map).refresh()
+
+    def caveat(self) -> str:
+        if all(h.rtt is None for h in self.found.values()):
+            return "Nothing answered ping, so devices are likely missing"
+        return "No reply does not mean unused"
 
     # ---- the list ------------------------------------------------------------------------
     def _row(self, h: scan.Host) -> list[str]:
@@ -532,7 +538,7 @@ class Cartographer(App):
 
     def _matches(self, h: scan.Host) -> bool:
         q = self.query_one("#filter", Input).value.strip().lower()
-        return not q or any(q in c.lower() for c in self._row(h))
+        return not q or any(q in c.lower() for c in (*self._row(h), _fmt_ports(h).replace(",", " ")))
 
     def selected(self) -> scan.Host | None:
         t = self.query_one(DataTable)
@@ -558,10 +564,11 @@ class Cartographer(App):
         t = self.query_one(DataTable)
         keep = self.selected() if t.cursor_row > 0 else None
         if width:                                  # ports gets the rest, and scrolls sideways if it needs more
-            sizes = (17, 24, 17, 26, 9) if width >= 118 else (17, 18, 17, 17, 9) if width >= 98 else (17, 14, 17, 8, 8)
+            ip = 2 + max((len(str(n.broadcast_address)) for n in self.nets), default=15)
+            sizes = (17, 24, 17, 26, 9) if width >= 118 else (ip, 18, 17, 17, 8) if width >= 98 else (ip, 12, 17, 8, 7)
             t.clear(columns=True)
             for (key, label), size in zip(COLUMNS, (*sizes, None)):
-                t.add_column(label, key=key, width=size)
+                t.add_column(label if size or width >= 118 else f"{label} ▸", key=key, width=size)
         else:
             t.clear()
         for h in self.hosts.values():
