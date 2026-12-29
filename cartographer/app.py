@@ -355,7 +355,7 @@ class Cartographer(App):
     .small #map { height: 9; margin: 0 1; }
     .small #bar, .small DataTable { margin: 0 1; }
     .small #net { width: 24; }
-    .tiny #map { display: none; }
+    .tiny #map, .list #map { display: none; }
     """
     BINDINGS = [
         Binding("s", "scan", "Scan"),
@@ -363,6 +363,8 @@ class Cartographer(App):
         Binding("e", "export", "Export CSV"),
         Binding("p", "toggle_ports", "Ports on/off"),
         Binding("slash", "focus_filter", "Filter"),
+        Binding("a", "list_only", "List only"),    # one key, the footer shows whichever applies
+        Binding("a", "show_map", "Show map"),
         Binding("escape", "focus_table", "Table", show=False),
         Binding("q", "quit", "Quit"),
     ]
@@ -479,6 +481,21 @@ class Cartographer(App):
     def action_toggle_ports(self) -> None:
         self.ports = not self.ports
         self.status(f"port probe {'on' if self.ports else 'off'} (applies to next scan)")
+
+    def check_action(self, action: str, parameters: tuple) -> bool | None:
+        if action in ("list_only", "show_map"):
+            return self.screen.has_class("list") == (action == "show_map")
+        return True
+
+    def action_list_only(self) -> None:
+        self.screen.add_class("list")
+        self.refresh_bindings()
+
+    def action_show_map(self) -> None:
+        self.screen.remove_class("list")
+        self.refresh_bindings()
+        if self.screen.has_class("tiny"):
+            self.status("this window is too small for the map")
 
     def action_focus_filter(self) -> None:
         self.query_one("#filter", Input).focus()

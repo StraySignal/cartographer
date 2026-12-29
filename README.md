@@ -16,7 +16,7 @@ The panel on top maps every address: a coloured block answered, dithered ones ar
 
 These are guesses, and this scan does not go looking for cameras. For that, use the sweep below. No reply does not prove an address is unused either: some devices ignore ping.
 
-Keys: left and right scroll the list sideways, s scan, x stop, / filter, e export CSV to ~, p toggle port probe, click a header to sort, q quit.
+Keys: left and right scroll the list sideways, s scan, x stop, / filter, e export CSV to ~, p toggle port probe, a fold the map away for just the list and again to bring it back, click a header to sort, q quit.
 Install: run `./cartographer.sh` once. It builds `.venv` itself (uv if present, else python3 -m venv; Debian needs `python3-venv`) and, on an interactive run, asks whether to install a `cartographer` command system-wide (symlink in /usr/local/bin via sudo, or ~/.local/bin without sudo). Answer `never` to stop the prompt. `./cartographer.sh --install` / `--uninstall` do it by hand.
 
 ## Camera and sensor sweep

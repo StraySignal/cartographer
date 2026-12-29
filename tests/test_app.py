@@ -155,6 +155,27 @@ class Screen(unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
                 self.assertEqual(t.row_count, 1)
 
+    async def test_a_folds_the_map_away_and_back(self):
+        self.gate.set()
+        app = ui.Cartographer(NET)
+        async with app.run_test(size=(120, 38)) as pilot:
+            await self.settle(pilot, app, ui.DONE)
+            await pilot.press("down")
+            footer = lambda: [k.description for k in app.query("FooterKey") if k.key == "a"]
+            tall = app.query_one("#table").size.height
+            for shown, words in ((False, "Show map"), (True, "List only"), (False, "Show map")):
+                await pilot.press("a")
+                await pilot.pause(0.2)
+                self.assertEqual((app.query_one("#map").display, footer()), (shown, [words]))
+                self.assertEqual(app.query_one("#table").size.height > tall, not shown)
+                self.assertEqual(app.selected().ip, "10.20.30.40")
+            await pilot.press("s")                 # a new scan leaves the list as it is
+            await self.settle(pilot, app, ui.DONE)
+            self.assertFalse(app.query_one("#map").display)
+            await pilot.press("slash", "a")        # and typing an a is just typing
+            self.assertEqual(app.query_one("#filter").value, "a")
+            self.assertFalse(app.query_one("#map").display)
+
     async def test_sort_filter_and_the_picked_device(self):
         app = ui.Cartographer(NET)
         async with app.run_test(size=(120, 38)) as pilot:
