@@ -207,6 +207,16 @@ class Screen(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.turn(lambda i: -60 + i % 2)[0], ("NOT CLEAR", None))
         self.assertEqual(self.turn(lambda i: -60 if i < 5 else None)[0], ("TOO QUIET", None))
 
+    def test_every_letter_can_be_drawn(self):
+        for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-":
+            self.assertTrue("".join(sweep_app.big(c)).strip(), c)
+
+    async def test_the_answer_holds_still(self):
+        whole = [row.rstrip() for row in sweep_app.big("TOO QUIET")]
+        shown = self.turn(lambda i: -60 if i < 5 else None)[1]
+        for row in whole:
+            self.assertIn(row, shown)
+
     async def test_homing_screen_draws_at_every_signal(self):
         m = sweep_app.Meter(sweep_app.Contact(STA, "camera", "A very long name for a small plate", STA, ""))
         self.assertIn(STA, m.picture().plain)

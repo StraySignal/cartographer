@@ -47,6 +47,8 @@ FONT = {
     "N": (4, 0b1001_1101_1011_1001_1001), "O": (3, 0b111_101_101_101_111), "P": (3, 0b111_101_111_100_100),
     "R": (3, 0b110_101_110_101_101), "S": (3, 0b111_100_111_001_111), "T": (3, 0b111_010_010_010_010),
     "U": (3, 0b101_101_101_101_111), "W": (5, 0b10001_10001_10101_10101_11011), "-": (2, 0b00_00_11_00_00), " ": (1, 0),
+    "J": (3, 0b001_001_001_101_111), "Q": (4, 0b1110_1010_1010_1110_0011), "V": (3, 0b101_101_101_101_010),
+    "X": (3, 0b101_101_010_101_101), "Y": (3, 0b101_101_111_010_010), "Z": (3, 0b111_001_010_100_111),
     "0": (3, 0b111_101_101_101_111), "1": (2, 0b11_01_01_01_01), "2": (3, 0b111_001_111_100_111),
     "3": (3, 0b111_001_111_001_111), "4": (3, 0b101_101_111_001_001), "5": (3, 0b111_100_111_001_111),
     "6": (3, 0b111_100_111_101_111), "7": (3, 0b111_001_001_001_001), "8": (3, 0b111_101_111_101_111),
@@ -560,9 +562,12 @@ class Meter(ModalScreen):
         x, w = 38, self.W - 41
         put(x, 2, f"{self.contact.address}  /  CH {self.channel:02d}" if self.channel else self.contact.address, ASH)
         put(x, 4, f" {tab} ", f"bold {INK} on {pal[0]}")
-        for i, row in enumerate(big(word + " - ")):
+        fits = len(big(word)[0]) <= w + 1
+        still = tab in ("LOUDEST", "RESULT") and fits   # the answer holds still, the rest scrolls
+        for i, row in enumerate(big(word if still else word + " - ")):
             at = int(t * 9) % len(row)
-            put(x, 5 + i, (row * (w // len(row) + 2))[at:at + w], f"{INK} on {pal[0]}")
+            text = row.rstrip().ljust(len(row) - 1).center(w) if still else (row * (w // len(row) + 2))[at:at + w]
+            put(x, 5 + i, text, f"{INK} on {pal[0]}")
         put(x + w - len(sub) - 2, 8, f" {sub} ", f"bold {INK} on {pal[0]}")
         put(x, 8, note[:w - len(sub) - 3], BONE)
         self.draw_history(put, x, 10, pal)
