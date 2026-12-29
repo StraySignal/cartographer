@@ -92,6 +92,9 @@ class Contact:
     why: list[str] = field(default_factory=list)
     listed: float = 0.0
     on_air: bool = False                           # has a radio address the signal meter can follow
+    channel: int = 0
+    heard: float = 0.0                             # clock time of that signal
+    logged: str = ""                               # when it was last written to the signal log
 
 
 @dataclass
@@ -413,7 +416,7 @@ class Meter(ModalScreen):
     gives a rough direction, because the body holding the laptop blocks what comes from behind."""
 
     BINDINGS = [Binding("escape", "back", "Back"), Binding("q,f", "close", "Stop homing in"),
-                Binding("t,space", "turn", "Turn on the spot")]
+                Binding("t,space", "turn", "Turn on the spot"), Binding("g", "log", "Log this signal")]
     W, H = 74, 20
     READY, TURN, BINS = 3, 24, 24                  # seconds to get ready, seconds for the circle, slices of it
     SIDES = ("AHEAD", "AHEAD RIGHT", "RIGHT", "BEHIND RIGHT", "BEHIND", "BEHIND LEFT", "LEFT", "AHEAD LEFT")
@@ -423,6 +426,8 @@ class Meter(ModalScreen):
     def __init__(self, contact: Contact):
         super().__init__()
         self.contact, self.history, self.channel, self.heard = contact, deque(maxlen=64), 0, 0.0
+        self.last: tuple[int, float] | None = None # newest signal and its clock time
+        self.loudest: int | None = None
         self.range, self.turning = 31.0, 0.0       # size of the diamond; when the turn starts, 0 when walking
         self.slices: list[list[int]] = []
 
@@ -436,13 +441,18 @@ class Meter(ModalScreen):
         self.channel = channel
         self.history.append(signal)
         if signal is not None:
-            self.heard = time.monotonic()
+            self.heard, self.last = time.monotonic(), (signal, time.time())
+            self.loudest = signal if self.loudest is None else max(signal, self.loudest)
             gone = self.heard - 0.25 - self.turning    # the middle of the half second it was heard in
             if self.turning and 0 <= gone < self.TURN:
                 self.slices[int(gone / self.TURN * self.BINS)].append(signal)
 
     def action_turn(self) -> None:
         self.turning, self.slices = time.monotonic() + self.READY, [[] for _ in range(self.BINS)]
+
+    def action_log(self) -> None:
+        signal, heard = self.last or (None, 0.0)
+        self.app.log_signal(self.contact, "homing in", signal, heard, self.channel if self.last else 0, self.loudest)
 
     def action_back(self) -> None:
         if self.turning:
@@ -512,11 +522,11 @@ class Meter(ModalScreen):
         now, level, word = self.reading()
         t = time.monotonic()
         pal = self.WARM if level > .85 else self.COOL
-        name, sub, note, keys = clean(self.contact.name)[:20].upper(), f"{now} dBm" if now is not None else "-- dBm", self.note(), "[T] turn   [ESC] stop"
+        name, sub, note, keys = clean(self.contact.name)[:20].upper(), f"{now} dBm" if now is not None else "-- dBm", self.note(), "[T] turn  [G] log  [ESC] stop"
         tab, heading, found = "RANGE", 0.0, None
         c = Canvas(32, 16)
         if self.turning:
-            pal, gone, keys = self.COOL, t - self.turning, "[T] again   [ESC] back"
+            pal, gone, keys = self.COOL, t - self.turning, "[T] again  [G] log  [ESC] back"
             tab = "TURN"
             if gone < 0:
                 word, sub, note = "GET READY", f"in {math.ceil(-gone)} s", "laptop at your chest"
@@ -572,6 +582,8 @@ class Meter(ModalScreen):
         put(x, 8, note[:w - len(sub) - 3], BONE)
         self.draw_history(put, x, 10, pal)
         put(x, 16, "╱" * w, self.FAINT)
+        if self.contact.logged:
+            put(x, 16, f" LOGGED {self.contact.logged} ", f"bold {INK} on {BONE}")
         put(x, 17, keys, ASH)
         out = Text(no_wrap=True)
         for y, row in enumerate(grid):
@@ -683,6 +695,7 @@ class SweepApp(App):
         Binding("s", "sweep", "Sweep again"),
         Binding("l", "listen", "Listen again"),
         Binding("f", "find", "Home in"),
+        Binding("g", "log", "Log signal"),
         Binding("a", "all", "Show all"),
         Binding("e", "export", "Export"),
         Binding("q", "quit", "Quit"),
@@ -847,6 +860,9 @@ class SweepApp(App):
         if c:
             t.append(f"{clean(c.name)}  ", "bold " + STYLE[c.level])
             t.append(LEVELS[c.level], STYLE[c.level])
+            if c.logged:
+                t.append("  ")
+                t.append(f" LOGGED {c.logged} ", f"bold {INK} on {VOLT}")
             for w in c.why:
                 t.append(f"\n/ {clean(w)}")
         else:
@@ -869,7 +885,8 @@ class SweepApp(App):
         same = lambda w: re.sub(r"\d+", "#", w)
         fresh = {same(w) for w in why}
         c.why = [w for w in c.why if same(w) not in fresh] + list(dict.fromkeys(why))
-        c.signal = signal if signal is not None else c.signal
+        if signal is not None:
+            c.signal, c.heard = signal, time.time()
         c.on_air |= on_air
         self.contacts[key] = c
         self.dirty = True
@@ -1045,6 +1062,7 @@ class SweepApp(App):
                 else:
                     name = ""
                 self.put(f["mac"], f["level"], name, f["mac"], f"on {f['net']}", f["why"], f["signal"], on_air=True)
+                self.contacts[f["mac"]].channel = f["channel"]
             for a in ev["networks"]:
                 self.add_ap(a["mac"], a["name"], round(a["signal"] / 2 - 100), a["why"])
         elif kind == "meter" and self.meter:
@@ -1090,6 +1108,33 @@ class SweepApp(App):
     def action_all(self) -> None:
         self.show_all = not self.show_all
         self.dirty = True
+
+    def action_log(self) -> None:
+        if c := self.selected():
+            self.log_signal(c, "sweep", c.signal, c.heard, c.channel, None)
+        else:
+            self.notify("Pick a device first.")
+
+    def log_signal(self, c: Contact, source: str, signal: int | None, heard: float, channel: int, loudest: int | None) -> None:
+        """Add one line about one device to the signal log, with the time and what was known then."""
+        stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime(t))
+        blank = lambda v: "" if v is None else v
+        path = Path.home() / "cartographer-signals.csv"
+        try:
+            with path.open("a", newline="") as f:
+                w = csv.writer(f)
+                if not f.tell():
+                    w.writerow(["Logged at", "Verdict", "What", "Address", "Where", "Channel", "Signal dBm",
+                                "Signal heard at", "Loudest dBm", "Logged from", "Reasons"])
+                w.writerow([stamp(time.time()), LEVELS[c.level], clean(c.name), c.address, clean(c.where), channel or "",
+                            blank(signal), stamp(heard) if signal is not None else "", blank(loudest), source,
+                            clean("; ".join(c.why))])
+        except OSError as err:
+            self.notify(f"Not logged: {err}", severity="error")
+            return
+        c.logged = time.strftime("%H:%M:%S")
+        self.show_detail()
+        self.notify(f"{f'{signal} dBm' if signal is not None else 'No signal reading'}, saved to {path}", title="SIGNAL LOGGED")
 
     def action_export(self) -> None:
         path = Path.home() / f"cartographer-sweep-{time.strftime('%Y%m%d-%H%M%S')}.csv"

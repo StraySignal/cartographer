@@ -1,8 +1,10 @@
+import csv
 import io
 import json
 import os
 import queue
 import signal
+import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -166,6 +168,37 @@ class Screen(unittest.IsolatedAsyncioTestCase):
             await pilot.pause(0.2)
             self.assertEqual(helper.sent[-1], {"do": "stop"})
         helper.q.put(None)
+
+    async def test_log_one_signal_from_the_list_and_while_homing_in(self):
+        helper = FakeListener()
+        app = sweep_app.SweepApp(listener=helper)
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, HOME=home):
+            async with app.run_test(size=(120, 40)) as pilot:
+                await self.finish(app, pilot)
+                app.query_one("#table").move_cursor(row=app.order.index(RING))
+                await pilot.press("g")
+                await pilot.pause(0.2)
+                self.assertIn("LOGGED", str(app.query_one("#detail").render()))
+                await pilot.press("f")
+                await pilot.pause(0.5)
+                await pilot.press("g")
+                await pilot.pause(0.2)
+                self.assertIn("LOGGED", str(app.meter.picture()))
+                await pilot.press("escape")
+                await pilot.pause(0.2)
+                app.log_signal(app.contacts[GW], "sweep", None, 0.0, 0, None)    # only seen on the network
+                with mock.patch.object(sweep_app.Path, "open", side_effect=OSError("disk full")):
+                    app.contacts[GW].logged = ""
+                    app.log_signal(app.contacts[GW], "sweep", None, 0.0, 0, None)
+                self.assertEqual(app.contacts[GW].logged, "")                     # a failed save never looks saved
+            helper.q.put(None)
+            with open(os.path.join(home, "cartographer-signals.csv"), newline="") as f:
+                rows = list(csv.DictReader(f))
+        self.assertEqual([(r["Address"], r["Signal dBm"], r["Loudest dBm"], r["Channel"], r["Logged from"]) for r in rows],
+                         [(RING, "-51", "", "6", "sweep"), (RING, "-50", "-50", "6", "homing in"), (GW, "", "", "", "sweep")])
+        self.assertRegex(rows[0]["Signal heard at"], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d{4}$")
+        self.assertEqual(rows[2]["Signal heard at"], "")
+        self.assertNotIn("\x1b", rows[0]["What"])
 
     async def test_block_letters_cover_every_headline(self):
         for w in ("NETWORK", "WI-FI", "BLUETOOTH", "LISTENING", "0123456789 CAMERAS", "SEARCHING", "RIGHT HERE", "CLOSER", "FAR"):
