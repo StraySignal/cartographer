@@ -9,7 +9,7 @@ import threading
 import unittest
 from unittest import mock
 
-from cartographer import listen, scan, stamp, sweep
+from cartographer import homing, listen, scan, stamp, sweep
 
 try:
     from textual.geometry import Size
@@ -232,7 +232,7 @@ class Screen(unittest.IsolatedAsyncioTestCase):
                 m.picture()
             clock[0] += 5
             m.feed(6, -20)                         # after the turn, must not count
-            return m.bearing(), m.picture().plain
+            return homing.bearing(m.slices), m.picture().plain
 
     async def test_turning_on_the_spot(self):
         near = lambda at: lambda i: -80 + max(0, 25 - 4 * min((i - at) % 24, (at - i) % 24))
