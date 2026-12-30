@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import io
 import json
@@ -125,6 +126,7 @@ class FakeListener:
 @unittest.skipUnless(sweep_app, "needs Textual")
 class Screen(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        asyncio.get_running_loop().set_debug(False)    # on by default here, and makes Textual many times slower
         async def fake_net(net, local, gw, seen=None, checked=None):
             hosts = [sweep.Evidence(scan.Host("10.0.0.1", True, GW, "x"), sweep.GATEWAY),
                      sweep.Evidence(scan.Host("10.0.0.5", True, RING, "Ring LLC", "Ring\x1b[2J-cam"))]

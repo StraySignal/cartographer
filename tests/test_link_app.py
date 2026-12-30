@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import shutil
@@ -34,6 +35,9 @@ class Helper:
 
 @unittest.skipUnless(sweep_app and shutil.which("openssl"), "needs Textual and openssl")
 class PhoneApp(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        asyncio.get_running_loop().set_debug(False)    # on by default here, and makes Textual many times slower
+
     @classmethod
     def setUpClass(cls):
         cls.dir = tempfile.TemporaryDirectory()
