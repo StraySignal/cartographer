@@ -94,6 +94,8 @@ class PhoneApp(unittest.IsolatedAsyncioTestCase):
             if shutil.which("qrencode"):
                 self.assertIn("▀", self.text())
                 self.assertIn("OPENS THE APP", self.text())
+                code = [s for s in self.app.screen._compositor.render_strips()[12] if "▀" in s.text]
+                self.assertTrue(code and all(s.style.bgcolor.triplet.hex == "#0a0a0a" for s in code))
             self.assertNotIn(self.desk.key, self.text())                       # only ever as a code
             self.desk.hello(self.desk.key, "id", "iPhone")
             await pilot.pause(0.3)

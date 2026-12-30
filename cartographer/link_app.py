@@ -243,6 +243,9 @@ class LinkScreen(ModalScreen):
     def action_new(self) -> None:
         if self.link.pair.get("state") == "compare":
             self.app.send(do="pair-no")
+        elif self.link.by == "wifi" and self.step == 1:
+            self.link.state = "starting"
+            self.app.send(do="link", by="wifi", fresh=True)    # a new password for the network
         elif self.link.desk:
             self.link.desk.new_code()
 
@@ -351,14 +354,15 @@ class LinkScreen(ModalScreen):
                 put(x + 2, top + tall + 3, "" if k.by == "wifi" and self.step == 1 else f"WORKS FOR {left // 60:02d}:{left % 60:02d}" if left else "TOO OLD. PRESS N FOR A NEW ONE", BONE if left else AMBER)
         keys = [("b", "Bluetooth", k.by == "bt"), ("w", "Wi-Fi", k.by == "wifi")]
         keys += [("1", "Join", self.step == 1), ("2", "Link", self.step == 2)] if k.by == "wifi" else [("a", "Add a phone", False)]
-        keys += [("y", "Numbers match", False), ("n", "New code", False), ("u", "Unlink", False), ("esc", "Back", False)]
+        keys += [("y", "Numbers match", False), ("n", "New password" if k.by == "wifi" and self.step == 1 else "New code", False), ("u", "Unlink", False), ("esc", "Back", False)]
         put(0, H - 1, " " * W, f"on {SMOKE}")
         at = 0
         for key, says, on in keys:
             put(at, H - 1, f" {key} ", f"{INK} on {BONE if on else VOLT}")
             put(at + len(key) + 2, H - 1, f" {says}  ", f"{VOLT if on else BONE} on {SMOKE}")
             at += len(key) + len(says) + 5
-        out = title_bar("PHONE LINK", app.stamp, time.monotonic() - app.began, W, W >= 64)
+        out = Text(no_wrap=True)                   # not the title itself: its lime would fill the whole screen
+        out.append_text(title_bar("PHONE LINK", app.stamp, time.monotonic() - app.began, W, W >= 64))
         for row in grid[3 if W >= 64 else 1:]:
             out.append("\n")
             for ch, st in row:

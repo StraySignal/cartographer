@@ -391,7 +391,7 @@ def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor, linker=None) -> int:
                 from .link import Link
                 link = (linker or Link)(emit)
             try:
-                {"link": lambda: link.start(cmd.get("by", "bt")), "unlink": lambda: (link.stop(), emit(event="link", state="off")), "pair": link.pair,
+                {"link": lambda: link.start(cmd.get("by", "bt"), fresh=bool(cmd.get("fresh"))), "unlink": lambda: (link.stop(), emit(event="link", state="off")), "pair": link.pair,
                  "pair-yes": link.pair_yes, "pair-no": lambda: link.pair_yes(False)}[cmd["do"]]()
             except (RuntimeError, OSError, subprocess.SubprocessError) as err:
                 emit(event="link", state="trouble", text=str(err))

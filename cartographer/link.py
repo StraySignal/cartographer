@@ -223,8 +223,10 @@ class Link:
         self.asking: subprocess.Popen | None = None
 
     # ---- orders ----
-    def start(self, by: str, channel: int = 6) -> None:
+    def start(self, by: str, channel: int = 6, fresh: bool = False) -> None:
         self.stop()
+        if fresh:
+            network(fresh=True)
         self.by, self.channel = by, channel
         self.wanted.set()
         self.thread = threading.Thread(target=self.keep, daemon=True)
