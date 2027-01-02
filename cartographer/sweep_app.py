@@ -26,7 +26,8 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Static
 
-from . import scan, stamp, sweep
+from . import homing, scan, stamp, sweep
+from .link_app import LinkScreen, PhoneLink
 from .sweep import CAMERA, FINE, HOUSE, LEVELS, LOOK, MAC_OS, SELF, SOUND, UNKNOWN
 
 ORDER = list(LEVELS)
@@ -479,7 +480,6 @@ class Meter(ModalScreen):
                 Binding("t,space", "turn", "Turn on the spot"), Binding("g", "log", "Log this signal")]
     W, H = 74, 20
     READY, TURN, BINS = 3, 24, 24                  # seconds to get ready, seconds for the circle, slices of it
-    SIDES = ("AHEAD", "AHEAD RIGHT", "RIGHT", "BEHIND RIGHT", "BEHIND", "BEHIND LEFT", "LEFT", "AHEAD LEFT")
     COOL, WARM = (VOLT, "#93bf0a", "#566f0c", "#2a360c"), (HOT, "#b81f4c", "#701330", "#3d0b1a")
     FAINT = "#3a3a34"
 
@@ -490,6 +490,8 @@ class Meter(ModalScreen):
         self.loudest: int | None = None
         self.range, self.turning = 31.0, 0.0       # size of the diamond; when the turn starts, 0 when walking
         self.slices: list[list[int]] = []
+        self.circle: homing.Turn | None = None     # a turn measured by the phone, instead of by the clock
+        self.shown = 0.0
 
     def compose(self) -> ComposeResult:
         yield Static(id="meter")
@@ -504,11 +506,33 @@ class Meter(ModalScreen):
             self.heard, self.last = time.monotonic(), (signal, time.time())
             self.loudest = signal if self.loudest is None else max(signal, self.loudest)
             gone = self.heard - 0.25 - self.turning    # the middle of the half second it was heard in
-            if self.turning and 0 <= gone < self.TURN:
+            if self.turning and not self.circle and 0 <= gone < self.TURN:
                 self.slices[int(gone / self.TURN * self.BINS)].append(signal)
 
-    def action_turn(self) -> None:
+    def heard_at(self, readings) -> None:
+        """Every reading with its own moment, for the turn the phone measures."""
+        if self.circle:
+            for when, dbm in readings:
+                self.circle.heard(when, dbm)
+
+    def action_turn(self, by_phone: bool = False) -> None:
         self.turning, self.slices = time.monotonic() + self.READY, [[] for _ in range(self.BINS)]
+        self.circle = None
+        track = self.app.phone.turned() if by_phone or self.is_attached and self.app.phone.linked else None
+        if track and (by_phone or track.times and time.time() - track.times[-1] < 2):
+            self.turning, self.circle = time.monotonic(), homing.Turn(time.time())
+            self.slices = self.circle.slices
+
+    def end_turn(self) -> None:
+        self.turning, self.circle = 0.0, None
+
+    def measure(self) -> tuple[str, float | None] | None:
+        """The phone's turn so far. The phone gets the same picture."""
+        answer = self.circle.answer(self.app.phone.turned(), time.time())
+        if time.monotonic() - self.shown > 0.2:
+            self.shown = time.monotonic()
+            self.app.phone.show_turn(self.circle, answer)
+        return answer
 
     def action_log(self) -> None:
         signal, heard = self.last or (None, 0.0)
@@ -516,39 +540,13 @@ class Meter(ModalScreen):
 
     def action_back(self) -> None:
         if self.turning:
-            self.turning = 0.0
+            self.end_turn()
         else:
             self.action_close()
 
     def action_close(self) -> None:
         self.app.send(do="stop")
         self.dismiss()
-
-    def smooth(self) -> list[float | None]:
-        """Loudness of each slice of the turn, averaged with its neighbours."""
-        out = []
-        for i in range(self.BINS):
-            near = [s for d in (-1, 0, 1) for s in self.slices[(i + d) % self.BINS]]
-            out.append(sum(near) / len(near) if near else None)
-        return out
-
-    def bearing(self) -> tuple[str, float | None]:
-        """Where it was loudest after a full turn: (words, angle clockwise from the start)."""
-        if sum(bool(b) for b in self.slices) < self.BINS / 2:
-            return "TOO QUIET", None
-        level = [v for v in self.smooth() if v is not None]
-        if max(level) - min(level) < 6:
-            return "NOT CLEAR", None
-        # the middle of everything nearly as loud as the loudest slice
-        x = y = 0.0
-        for i, v in enumerate(self.smooth()):
-            if v is not None and (w := max(0.0, v - max(level) + 6)):
-                an = (i + 0.5) / self.BINS * math.tau
-                x, y = x + w * math.cos(an), y + w * math.sin(an)
-        if math.hypot(x, y) < 1:
-            return "NOT CLEAR", None
-        an = math.atan2(y, x) % math.tau
-        return self.SIDES[round(an / math.tau * 8) % 8], an
 
     # ---- drawing -------------------------------------------------------------------------
     def draw(self) -> None:
@@ -588,14 +586,26 @@ class Meter(ModalScreen):
         if self.turning:
             pal, gone, keys = self.COOL, t - self.turning, "[T] again  [G] log  [ESC] back"
             tab = "TURN"
-            if gone < 0:
+            if self.circle:
+                answer = self.measure()
+                gone = self.circle.done * self.TURN
+                if answer:
+                    (word, found), gone = answer, self.TURN
+                    tab, sub = "LOUDEST" if found is not None else "RESULT", "a rough guess" if found is not None else "try again"
+                    note = "from your start" if found is not None else "lost some of the turning" if word == "CAN'T TELL" else "did not hear enough" if word == "TOO QUIET" else "same all round"
+                    heading, pal = found or 0.0, self.WARM if found is not None else self.COOL
+                else:
+                    heading = math.radians(self.circle.furthest)
+                    word, sub = "TURN RIGHT SLOWLY", f"{max(0, self.circle.FULL - self.circle.furthest):.0f}° left"
+                    note, name = "measured by the phone", f"[ {self.circle.furthest:03.0f}° ]"
+            elif gone < 0:
                 word, sub, note = "GET READY", f"in {math.ceil(-gone)} s", "laptop at your chest"
             elif gone < self.TURN:
                 heading = gone / self.TURN * math.tau
                 word, sub = "TURN RIGHT SLOWLY", f"{math.ceil(self.TURN - gone)} s left"
                 note, name = "one full circle", f"[ {math.degrees(heading):03.0f}° ]"
             else:
-                word, found = self.bearing()
+                word, found = homing.bearing(self.slices)
                 tab, sub = "LOUDEST" if found is not None else "RESULT", "a rough guess" if found is not None else "try again"
                 note = "from your start" if found is not None else "did not hear enough" if word == "TOO QUIET" else "same all round"
                 heading, pal = found or 0.0, self.WARM if found is not None else self.COOL
@@ -697,7 +707,7 @@ class Meter(ModalScreen):
             edge = abs(x) + abs(y)
             c.line(31 + x * r0 / edge, 31 + y * r0 / edge, 31 + x * r1 / edge, 31 + y * r1 / edge, style)
 
-        level = self.smooth()
+        level = homing.smooth(self.slices)
         known = [v for v in level if v is not None]
         for i, v in enumerate(level):
             if v is None or not self.slices[i]:
@@ -741,6 +751,7 @@ class SweepApp(App):
     FooterKey .footer-key--key { background: #c8ff00; color: #0a0a0a; }
     Meter { align: center middle; background: #000000 75%; }
     #meter { width: 74; height: 20; background: #0a0a0a; }
+    #link { width: 100%; height: 100%; background: #0a0a0a; }
     .low #title { height: 1; }
     .small #top { height: 8; margin: 0 1; }
     .small #pulse { height: 8; }
@@ -757,6 +768,7 @@ class SweepApp(App):
         Binding("l", "listen", "Listen again"),
         Binding("f", "find", "Home in"),
         Binding("g", "log", "Log signal"),
+        Binding("p", "phone", "Phone link"),
         Binding("a", "all", "Show all"),
         Binding("e", "export", "Export"),
         Binding("q", "quit", "Quit"),
@@ -770,11 +782,14 @@ class SweepApp(App):
         self.lines: deque[str] = deque(maxlen=40)
         self.warnings: list[str] = []
         self.show_all = self.dirty = self.running = self.listening = False
-        self.finished = asyncio.Event()
+        self.finished, self.unlinked = asyncio.Event(), asyncio.Event()
         self.meter: Meter | None = None
         self.order: list[str] = []
         self.began = self.ended = time.monotonic()
         self.stamp: stamp.Stamp | None = None
+        self.phone = PhoneLink(self)
+        self.traffic: list = []                    # [channel, frames a second], for the phone
+        self.tuned = 0
 
     # ---- layout --------------------------------------------------------------------------
     def compose(self) -> ComposeResult:
@@ -812,6 +827,7 @@ class SweepApp(App):
             self.read_listener()
         self.set_interval(1 / 12, self.animate_all)
         self.set_interval(0.5, self.refresh_table)
+        self.set_interval(0.5, self.phone.push)
         self.action_sweep()
 
     def log_line(self, msg: str) -> None:          # called from threads too, only touches the deque
@@ -973,6 +989,8 @@ class SweepApp(App):
     async def run_sweep(self) -> None:
         net, wifi, blue, _ = self.stages
         radar = self.query_one(Radar)
+        if hosting := self.phone.by == "wifi":     # the card can not host a network and look around at once
+            await self.pause_phone()
         for stage, step in ((net, self.do_network), (wifi, self.do_wifi), (blue, self.do_bluetooth)):
             stage.state = RUN
             try:
@@ -984,7 +1002,33 @@ class SweepApp(App):
                 stage.state = DONE
         radar.dim = set()
         await self.do_listen()
+        if hosting:
+            self.phone.start("wifi")
         self.finish()
+
+    async def pause_phone(self) -> None:
+        self.phone.away = time.time() + self.seconds + 60
+        self.phone.push()
+        await asyncio.sleep(0.6)                   # so that the phone hears it
+        self.unlinked.clear()
+        self.phone.stop()
+        try:
+            await asyncio.wait_for(self.unlinked.wait(), 60)
+        except asyncio.TimeoutError:
+            self.warnings.append("Wi-Fi was slow to come back after hosting the phone.")
+
+    def action_halt(self) -> None:
+        """Stop the sweep where it is and keep what it found."""
+        if self.running:
+            self.workers.cancel_group(self, "sweep")
+            if self.listening:
+                self.send(do="stop")
+                self.listening = False
+            for st in self.stages:
+                if st.state in (WAIT, RUN):
+                    st.state, st.note = SKIP, "stopped"
+            self.warnings.append("The sweep was stopped early.")
+            self.finish()
 
     async def do_network(self, st: Stage) -> None:
         st.note, st.part = "finding devices", 0
@@ -1030,6 +1074,9 @@ class SweepApp(App):
                  [why], dbm, on_air=bool(mac))
 
     async def do_bluetooth(self, st: Stage) -> None:
+        if self.phone.linked:                      # it hears more, and the link needs this radio
+            st.note = "the phone listens for these"
+            return
         st.note = "listening for beacons"
         beacons, note = await asyncio.to_thread(sweep.bluetooth)
         for b in beacons:
@@ -1075,6 +1122,8 @@ class SweepApp(App):
 
     # ---- the root helper -----------------------------------------------------------------
     def on_unmount(self) -> None:
+        if self.phone.desk:
+            self.phone.desk.close()
         # Closing its stdin ends the helper, and that ends read_listener. Leaving waits for that thread,
         # so doing this any later would hang on quit.
         if self.listener:
@@ -1108,6 +1157,7 @@ class SweepApp(App):
             pulse = self.query_one(Pulse)
             pulse.channel, pulse.traffic = ev["channel"], {c: n for c, n in ev.get("traffic", [])}
             pulse.hot = {f["channel"] for f in ev["found"] if f["level"] == CAMERA}
+            self.tuned, self.traffic = ev["channel"], ev.get("traffic", [])
             if not ev["final"]:
                 st.part = 1 - ev["left"] / self.seconds
                 st.note = f"ch {ev['channel']:<3} {ev['aps']} networks, {ev['stations']} devices, {ev['left']:.0f}s"
@@ -1126,9 +1176,18 @@ class SweepApp(App):
                 self.add_ap(a["mac"], a["name"], round(a["signal"] / 2 - 100), a["why"])
         elif kind == "meter" and self.meter:
             self.meter.feed(ev["channel"], ev["signal"])
+        elif kind == "heard":
+            if self.meter:
+                self.meter.heard_at(ev["heard"])
+            self.phone.tell("meter", ch=ev["channel"], r=ev["heard"])
+        elif kind in ("link", "pair"):
+            if ev["state"] == "off":
+                self.unlinked.set()
+            self.phone.on_event(ev)
         elif kind == "error":
             self.log_line(f"Listener: {ev['text']}")
             if self.meter:
+                self.phone.tell("trouble", text=ev["text"])
                 self.notify(ev["text"], severity="error")
             else:
                 st.state, st.note = SKIP, ev["text"]
@@ -1157,12 +1216,38 @@ class SweepApp(App):
             self.notify("Wait for the sweep to finish.")
         elif self.no_listen or not self.listener or self.listener.poll() is not None:
             self.notify(f"Homing in needs the listener: {self.no_listen or 'it is not running'}", severity="warning")
-        elif not c or not c.on_air:
-            self.notify("Pick a device with a Wi-Fi address first." if not c else "Only Wi-Fi devices can be followed.")
-        else:
-            self.meter = Meter(c)
-            self.push_screen(self.meter, lambda _: setattr(self, "meter", None))
-            self.send(do="find", mac=c.address)
+        elif not c:
+            self.notify("Pick a device with a Wi-Fi address first.")
+        elif problem := self.follow(c):
+            self.notify(problem)
+
+    def follow(self, c: Contact) -> str:
+        """Home in on it. Returns why not, if it can not."""
+        if self.no_listen or not self.listener or self.listener.poll() is not None:
+            return f"Homing in needs the listener: {self.no_listen or 'it is not running'}"
+        if not c.on_air:
+            return "Only Wi-Fi devices can be followed."
+        if self.phone.by == "wifi" and c.channel > 14:
+            return "The laptop cannot hear this camera and keep its own network up at once. The Bluetooth link can."
+        if self.meter:
+            self.meter.action_close()
+        elif isinstance(self.screen, LinkScreen):
+            self.screen.dismiss()
+        meter = self.meter = Meter(c)
+
+        def closed(_):
+            if self.meter is meter:
+                self.meter = None
+
+        self.push_screen(meter, closed)
+        self.send(do="find", mac=c.address, channel=c.channel)
+        return ""
+
+    def action_phone(self) -> None:
+        if self.no_listen or not self.listener or self.listener.poll() is not None:
+            self.notify(f"The phone link needs the root helper: {self.no_listen or 'it is not running'}", severity="warning")
+        elif not isinstance(self.screen, LinkScreen):
+            self.push_screen(LinkScreen(self.phone))
 
     def action_all(self) -> None:
         self.show_all = not self.show_all
@@ -1176,6 +1261,15 @@ class SweepApp(App):
 
     def log_signal(self, c: Contact, source: str, signal: int | None, heard: float, channel: int, loudest: int | None) -> None:
         """Add one line about one device to the signal log, with the time and what was known then."""
+        path = self.write_log(time.time(), LEVELS[c.level], c.name, c.address, c.where, channel, signal, heard, loudest, source, "; ".join(c.why))
+        if not path:
+            return
+        self.phone.logged(c, source, signal)
+        c.logged = time.strftime("%H:%M:%S")
+        self.show_detail()
+        self.notify(f"{f'{signal} dBm' if signal is not None else 'No signal reading'}, saved to {path}", title="SIGNAL LOGGED")
+
+    def write_log(self, at, verdict, name, address, where, channel, signal, heard, loudest, source, reasons) -> Path | None:
         stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime(t))
         blank = lambda v: "" if v is None else v
         path = Path.home() / "cartographer-signals.csv"
@@ -1185,15 +1279,12 @@ class SweepApp(App):
                 if not f.tell():
                     w.writerow(["Logged at", "Verdict", "What", "Address", "Where", "Channel", "Signal dBm",
                                 "Signal heard at", "Loudest dBm", "Logged from", "Reasons"])
-                w.writerow([stamp(time.time()), LEVELS[c.level], clean(c.name), c.address, clean(c.where), channel or "",
-                            blank(signal), stamp(heard) if signal is not None else "", blank(loudest), source,
-                            clean("; ".join(c.why))])
+                w.writerow([stamp(at), verdict, clean(name), address, clean(where), channel or "", blank(signal),
+                            stamp(heard) if signal is not None else "", blank(loudest), source, clean(reasons)])
         except OSError as err:
             self.notify(f"Not logged: {err}", severity="error")
-            return
-        c.logged = time.strftime("%H:%M:%S")
-        self.show_detail()
-        self.notify(f"{f'{signal} dBm' if signal is not None else 'No signal reading'}, saved to {path}", title="SIGNAL LOGGED")
+            return None
+        return path
 
     def action_export(self) -> None:
         path = Path.home() / f"cartographer-sweep-{time.strftime('%Y%m%d-%H%M%S')}.csv"
@@ -1252,9 +1343,9 @@ def main(argv: list[str] | None = None) -> int:
                 listener.stdin.close()             # tells it to hand Wi-Fi back and leave
             except OSError:
                 pass
-            print("Handing Wi-Fi back ...")
+            print("Putting Wi-Fi and Bluetooth back ...")
             try:
-                listener.wait(30)
+                listener.wait(120)
             except subprocess.TimeoutExpired:
                 print("The listener did not stop. If Wi-Fi stays off: nmcli dev set <card> managed yes")
     return 0

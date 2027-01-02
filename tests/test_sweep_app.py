@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import io
 import json
@@ -9,7 +10,7 @@ import threading
 import unittest
 from unittest import mock
 
-from cartographer import listen, scan, stamp, sweep
+from cartographer import homing, listen, scan, stamp, sweep
 
 try:
     from textual.geometry import Size
@@ -125,6 +126,7 @@ class FakeListener:
 @unittest.skipUnless(sweep_app, "needs Textual")
 class Screen(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        asyncio.get_running_loop().set_debug(False)    # on by default here, and makes Textual many times slower
         async def fake_net(net, local, gw, seen=None, checked=None):
             hosts = [sweep.Evidence(scan.Host("10.0.0.1", True, GW, "x"), sweep.GATEWAY),
                      sweep.Evidence(scan.Host("10.0.0.5", True, RING, "Ring LLC", "Ring\x1b[2J-cam"))]
@@ -232,7 +234,7 @@ class Screen(unittest.IsolatedAsyncioTestCase):
                 m.picture()
             clock[0] += 5
             m.feed(6, -20)                         # after the turn, must not count
-            return m.bearing(), m.picture().plain
+            return homing.bearing(m.slices), m.picture().plain
 
     async def test_turning_on_the_spot(self):
         near = lambda at: lambda i: -80 + max(0, 25 - 4 * min((i - at) % 24, (at - i) % 24))

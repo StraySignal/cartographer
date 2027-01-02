@@ -45,6 +45,15 @@ What it looks for:
 - Locks, motion and occupancy: smart locks, thermostats, alarm systems, HomeKit sensors, smart home hubs.
 - In radio range: camera-like Wi-Fi network names, hidden networks, and Bluetooth LE devices by their registered company IDs.
 
+### Phone link
+
+`P` in the sweep links an iPhone running Cartographer's companion app (not published yet). The phone shows the finds, homes in on one, measures the angle while you turn with it, and shares the log. Early work: homing in and the direction have worked on real cameras with one laptop and one phone. The direction is still a rough guess, and `w` below has not been tried with the app yet.
+
+- `b`: over the phone's own hotspot, through Bluetooth. Pair the phone once (`a`) and turn the hotspot on. The Wi-Fi card stays free, so this is the better one.
+- `w`: the laptop hosts a small Wi-Fi network. For laptops without Bluetooth. It goes away during a sweep and comes back after it, and homing in works on channels 1 to 11 only.
+
+Scan the code with the app, compare the number on both screens and press `y`. A code works for one phone and five minutes. The connection is encrypted, the app accepts only this laptop's certificate, and the laptop answers only on the link's own address. The previous connection comes back when you unlink (`u`) or quit. Linux only, needs NetworkManager, BlueZ, `openssl`, `qrencode` and sudo.
+
 ### Not on the Wi-Fi, or looking past it
 
     cartographer --camera-sweep --listen [SECONDS]  # default 90

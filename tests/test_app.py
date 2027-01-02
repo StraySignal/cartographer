@@ -63,6 +63,9 @@ class Chart(unittest.TestCase):
 
 @unittest.skipUnless(ui, "needs Textual")
 class Screen(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        asyncio.get_running_loop().set_debug(False)    # on by default here, and makes Textual many times slower
+
     def setUp(self):
         self.gate = asyncio.Event()
         p = mock.patch.object(stamp, "take", lambda nets: TAKEN)

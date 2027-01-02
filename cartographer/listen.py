@@ -283,8 +283,8 @@ def survey(mon: Monitor, seconds: int, tell=None) -> Log:
     return log
 
 
-def find(mon: Monitor, mac: str, tell=None) -> None:
-    """Live signal meter for one device, to walk around with."""
+def find(mon: Monitor, mac: str, tell=None, each=None) -> None:
+    """Live signal meter for one device, to walk around with. `each` gets every reading with its moment, right away."""
     say(f"Looking for {mac} ...")
     step = 0.5 if tell else 1                          # seconds per reading
     while True:
@@ -299,8 +299,16 @@ def find(mon: Monitor, mac: str, tell=None) -> None:
         mon.tune(spot)
         quiet = 0
         while quiet * step < 15:
-            seen = [f.signal for f, _ in mon.frames(step) if f.signal is not None and
-                    (f.station == mac and f.uplink or f.kind == "beacon" and f.bssid == mac)]
+            seen, fresh, sent = [], [], time.monotonic()
+            for f, _ in mon.frames(step):
+                if f.signal is not None and (f.station == mac and f.uplink or f.kind == "beacon" and f.bssid == mac):
+                    seen.append(f.signal)
+                    fresh.append((round(time.time(), 3), f.signal))
+                if each and fresh and time.monotonic() - sent > 0.08:
+                    each(spot, fresh[-20:])
+                    fresh, sent = [], time.monotonic()
+            if each and fresh:
+                each(spot, fresh[-20:])
             quiet = 0 if seen else quiet + 1
             if tell:
                 tell(spot, max(seen) if seen else None)
@@ -351,9 +359,10 @@ def report(log: Log) -> str:
     return "\n".join(out)
 
 
-def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor) -> int:
+def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor, linker=None) -> int:
     """The part of the sweep screen that runs as root. Takes one JSON command per line on stdin
-    ({"do": "listen", "seconds": 90} | {"do": "find", "mac": ...} | {"do": "stop"}) and writes JSON
+    ({"do": "listen", "seconds": 90} | {"do": "find", "mac": ...} | {"do": "stop"}, and for a phone
+    {"do": "link", "by": "bt"} | "unlink" | "pair" | "pair-yes" | "pair-no") and writes JSON
     events. When stdin closes, because the screen quit or crashed, it hands Wi-Fi back and exits."""
     import json
     import queue
@@ -363,12 +372,33 @@ def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor) -> int:
     busy, closed = threading.Event(), threading.Event()
     skip = 0                                       # jobs up to this one were stopped before they began
 
+    speaking = threading.Lock()
+
     def emit(**event):
         try:
-            out.write(json.dumps(event) + "\n")
-            out.flush()
+            with speaking:
+                out.write(json.dumps(event) + "\n")
+                out.flush()
         except (OSError, ValueError):
             pass
+
+    link, chores = None, queue.Queue()             # the phone link has a thread of its own and never waits for listening
+
+    def plumb():
+        nonlocal link
+        while (cmd := chores.get()) is not None:
+            if link is None:
+                from .link import Link
+                link = (linker or Link)(emit)
+            try:
+                {"link": lambda: link.start(cmd.get("by", "bt"), fresh=bool(cmd.get("fresh"))), "unlink": lambda: (link.stop(), emit(event="link", state="off")), "pair": link.pair,
+                 "pair-yes": link.pair_yes, "pair-no": lambda: link.pair_yes(False)}[cmd["do"]]()
+            except (RuntimeError, OSError, subprocess.SubprocessError) as err:
+                emit(event="link", state="trouble", text=str(err))
+        if link:
+            link.stop()
+
+    plumber = threading.Thread(target=plumb)
 
     def read():
         nonlocal skip
@@ -378,7 +408,9 @@ def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor) -> int:
                 cmd = json.loads(line)
             except ValueError:
                 continue
-            if cmd.get("do") == "stop":
+            if cmd.get("do") in ("link", "unlink", "pair", "pair-yes", "pair-no"):
+                chores.put(cmd)
+            elif cmd.get("do") == "stop":
                 skip = given
                 if busy.is_set():
                     os.kill(os.getpid(), signal.SIGTERM)
@@ -412,6 +444,7 @@ def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, stop)
     threading.Thread(target=read, daemon=True).start()
+    plumber.start()
     emit(event="ready")
     number = 0
     while (cmd := jobs.get()) is not None:
@@ -422,11 +455,13 @@ def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor) -> int:
                 break
             if number <= skip:
                 raise KeyboardInterrupt
-            mon = monitor()
+            hosting = link is not None and link.by == "wifi" and link.address and cmd["do"] == "find"
+            mon = link.beside(int(cmd.get("channel") or 0)) if hosting else monitor()
             with mon:
                 emit(event="started", do=cmd["do"])
                 if cmd["do"] == "find":
-                    find(mon, cmd["mac"].lower(), lambda ch, dbm: emit(event="meter", channel=ch, signal=dbm))
+                    find(mon, cmd["mac"].lower(), lambda ch, dbm: emit(event="meter", channel=ch, signal=dbm),
+                         lambda ch, heard: emit(event="heard", channel=ch, heard=heard))
                 else:
                     log = survey(mon, cmd["seconds"], survey_event)
                     survey_event(log, 0, 0, final=True)
@@ -439,6 +474,8 @@ def worker(inp=sys.stdin, out=sys.stdout, monitor=Monitor) -> int:
         finally:
             busy.clear()
         emit(event="done")
+    chores.put(None)
+    plumber.join(120)                              # the network goes back the way it was before this ends
     return 0
 
 
